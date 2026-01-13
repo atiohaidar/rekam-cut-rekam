@@ -8,6 +8,7 @@ import {
   ZoomIn,
   ZoomOut,
   XCircle,
+  ChevronsLeft,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,6 +30,7 @@ interface ToolbarProps {
   onDelete: () => void;
   onDeleteAll: () => void;
   onCut: () => void;
+  onCompact: () => void;
   onExport: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -47,6 +49,7 @@ export function Toolbar({
   onDelete,
   onDeleteAll,
   onCut,
+  onCompact,
   onExport,
   onZoomIn,
   onZoomOut,
@@ -99,6 +102,21 @@ export function Toolbar({
             </Button>
           </TooltipTrigger>
           <TooltipContent>Potong di playhead</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onCompact}
+              disabled={!canDeleteAll}
+              className="toolbar-btn"
+            >
+              <ChevronsLeft className="h-4 w-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Rapatkan ke Awal</TooltipContent>
         </Tooltip>
 
         <Tooltip>

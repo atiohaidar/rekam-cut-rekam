@@ -8,7 +8,7 @@ import { Toolbar } from '@/components/Toolbar';
 import { useMediaDevices } from '@/hooks/useMediaDevices';
 import { useRecorder } from '@/hooks/useRecorder';
 import { useEditorHistory } from '@/hooks/useEditorHistory';
-import { useFFmpeg } from '@/hooks/useFFmpeg';
+// import { useFFmpeg } from '@/hooks/useFFmpeg';
 import { useToast } from '@/hooks/use-toast';
 import { useClipStorage } from '@/hooks/useClipStorage';
 import { usePlayback } from '@/hooks/usePlayback';
@@ -40,16 +40,6 @@ const Index = () => {
     startRecording,
     stopRecording,
   } = useRecorder();
-
-  // FFmpeg
-  const {
-    load: loadFFmpeg,
-    isLoaded: isFFmpegLoaded,
-    isLoading: isFFmpegLoading,
-    loadError: ffmpegLoadError,
-    splitVideoAtTime,
-    concatenateVideos,
-  } = useFFmpeg();
 
   // Clip storage
   const { clips, setClips, isLoaded } = useClipStorage();
@@ -97,6 +87,7 @@ const Index = () => {
     handleDelete,
     handleDeleteAll,
     handleCut,
+    handleCompact,
   } = useClipEditor({
     clips,
     setClips,
@@ -106,34 +97,20 @@ const Index = () => {
     setSelection,
     playheadPosition,
     pushState,
-    isFFmpegLoaded,
-    isFFmpegLoading,
-    splitVideoAtTime,
+    isFFmpegLoaded: true, // Mocked
+    isFFmpegLoading: false, // Mocked
+    splitVideoAtTime: async () => null, // Mocked
+    loadFFmpeg: async () => true, // Mocked
   });
 
   // Video export
   const { isExporting, handleExport } = useVideoExport({
     clips,
-    isFFmpegLoaded,
-    isFFmpegLoading,
-    concatenateVideos,
+    isFFmpegLoaded: false, // Mocked as false to trigger the "Not Available" logic if needed, but we will update useVideoExport to just show a toast.
+    isFFmpegLoading: false,
+    concatenateVideos: async () => null,
+    loadFFmpeg: async () => false,
   });
-
-  // Load FFmpeg on mount
-  useEffect(() => {
-    loadFFmpeg();
-  }, [loadFFmpeg]);
-
-  // Show FFmpeg load error
-  useEffect(() => {
-    if (ffmpegLoadError) {
-      toast({
-        title: 'FFmpeg Error',
-        description: `Gagal memuat FFmpeg: ${ffmpegLoadError}. Beberapa fitur mungkin tidak tersedia.`,
-        variant: 'destructive',
-      });
-    }
-  }, [ffmpegLoadError, toast]);
 
   // Show device errors
   useEffect(() => {
@@ -250,12 +227,7 @@ const Index = () => {
             <Video className="h-5 w-5 text-primary" />
           </div>
           <h1 className="text-lg font-semibold text-foreground">Video Recorder</h1>
-          {isFFmpegLoading && (
-            <span className="text-xs text-muted-foreground animate-pulse">Loading FFmpeg...</span>
-          )}
-          {isFFmpegLoaded && (
-            <span className="text-xs text-green-600">✓ FFmpeg Ready</span>
-          )}
+          <span className="text-xs text-secondary-foreground px-2 py-0.5 rounded bg-secondary">Lite Mode (No FFmpeg)</span>
         </div>
         <div className="text-xs text-muted-foreground">
           <kbd className="px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">R</kbd> Rekam
@@ -318,6 +290,7 @@ const Index = () => {
                 onDelete={handleDelete}
                 onDeleteAll={handleDeleteAllWithClear}
                 onCut={handleCut}
+                onCompact={handleCompact}
                 onExport={handleExport}
                 onZoomIn={() => setZoom(prev => Math.min(200, prev + 20))}
                 onZoomOut={() => setZoom(prev => Math.max(10, prev - 20))}

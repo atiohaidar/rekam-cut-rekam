@@ -3,7 +3,8 @@ export interface Clip {
   blob: Blob;
   url: string;
   startTime: number; // Position in timeline (seconds)
-  duration: number;
+  duration: number; // Playback duration
+  sourceOffset?: number; // Start offset within the source blob (seconds)
   thumbnails?: string[];
 }
 

@@ -18,7 +18,7 @@ export function useFFmpeg() {
         setLoadProgress(0);
         setLoadStatus('Mempersiapkan...');
 
-        try {
+        const loadLogic = async () => {
             const ffmpeg = new FFmpeg();
 
             // Set up logging for progress tracking
@@ -30,7 +30,8 @@ export function useFFmpeg() {
             setLoadProgress(20);
 
             // Load FFmpeg core with progress tracking
-            const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd';
+            // Menggunakan jsDelivr sebagai alternatif unpkg yang lebih stabil
+            const baseURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
 
             setLoadStatus('Mengunduh core JavaScript...');
             const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript');
@@ -52,6 +53,16 @@ export function useFFmpeg() {
             ffmpegRef.current = ffmpeg;
             setIsLoaded(true);
             setIsLoading(false);
+            return true;
+        };
+
+        try {
+            // Add 60s timeout
+            const timeoutPromise = new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('Load timed out (60s)')), 60000)
+            );
+
+            await Promise.race([loadLogic(), timeoutPromise]);
             return true;
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : 'Failed to load FFmpeg';

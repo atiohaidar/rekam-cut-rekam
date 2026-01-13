@@ -53,24 +53,32 @@ export function VideoPreview({
     if (!video || !currentClip || showLivePreview) return;
 
     const clipTime = playheadPosition - currentClip.startTime;
-    
+    const offset = currentClip.sourceOffset || 0;
+
     if (video.src !== currentClip.url) {
       video.src = currentClip.url;
-      video.currentTime = clipTime;
+      // Seek to correct start position + progress
+      video.currentTime = offset + clipTime;
     }
 
     if (isPlaying) {
       video.play().catch(console.error);
+
+      // Sync check (if video drift happens)
+      const expectedTime = (currentClip.sourceOffset || 0) + clipTime;
+      if (Math.abs(video.currentTime - expectedTime) > 0.5) {
+        video.currentTime = expectedTime;
+      }
     } else {
       video.pause();
-      video.currentTime = clipTime;
+      video.currentTime = (currentClip.sourceOffset || 0) + clipTime;
     }
   }, [currentClip, isPlaying, playheadPosition, showLivePreview]);
 
   const handleTimeUpdate = useCallback(() => {
     const video = playbackVideoRef.current;
     if (!video || !currentClip) return;
-    
+
     const newPosition = currentClip.startTime + video.currentTime;
     onTimeUpdate(newPosition);
   }, [currentClip, onTimeUpdate]);
@@ -81,7 +89,7 @@ export function VideoPreview({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const totalDuration = clips.reduce((max, clip) => 
+  const totalDuration = clips.reduce((max, clip) =>
     Math.max(max, clip.startTime + clip.duration), 0
   );
 
