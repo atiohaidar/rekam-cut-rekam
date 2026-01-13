@@ -11,6 +11,8 @@ import { useEditorHistory } from '@/hooks/useEditorHistory';
 import { useToast } from '@/hooks/use-toast';
 import { Clip, Selection } from '@/types/editor';
 import { exportToMP4, downloadBlob, generateExportFilename } from '@/utils/videoExport';
+import { saveClipsToStorage, loadClipsFromStorage, clearClipsFromStorage } from '@/utils/storage';
+import { findNonOverlappingPosition } from '@/utils/timelineUtils';
 
 const Index = () => {
   const { toast } = useToast();
@@ -39,8 +41,33 @@ const Index = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [zoom, setZoom] = useState(50);
   const [isExporting, setIsExporting] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
 
-  const { canUndo, canRedo, pushState, undo, redo } = useEditorHistory(clips);
+  const { canUndo, canRedo, pushState, undo, redo, reset } = useEditorHistory(clips);
+
+  // Load clips from storage on mount
+  useEffect(() => {
+    const loadSavedClips = async () => {
+      const savedClips = await loadClipsFromStorage();
+      if (savedClips.length > 0) {
+        setClips(savedClips);
+        reset(savedClips);
+        toast({
+          title: 'Proyek Dimuat',
+          description: `${savedClips.length} klip berhasil dimuat dari penyimpanan`,
+        });
+      }
+      setIsLoaded(true);
+    };
+    loadSavedClips();
+  }, []);
+
+  // Auto-save clips whenever they change
+  useEffect(() => {
+    if (isLoaded) {
+      saveClipsToStorage(clips);
+    }
+  }, [clips, isLoaded]);
 
   // Show device errors
   useEffect(() => {
@@ -84,42 +111,71 @@ const Index = () => {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore if typing in an input
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+
+      // R key - toggle recording
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        if (isRecording) {
+          handleStopRecording();
+        } else if (canRecord) {
+          handleStartRecording();
+        }
+        return;
+      }
+
+      // Space key - stop recording or play/pause
+      if (e.key === ' ') {
+        e.preventDefault();
+        if (isRecording) {
+          handleStopRecording();
+        } else {
+          handlePlayPause();
+        }
+        return;
+      }
+
+      // Delete/Backspace - delete selected
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedClipIds.length > 0 || selection) {
           handleDelete();
         }
       }
-      if (e.ctrlKey || e.metaKey) {
-        if (e.key === 'z') {
-          e.preventDefault();
-          handleUndo();
-        }
-        if (e.key === 'y') {
-          e.preventDefault();
-          handleRedo();
-        }
-      }
-      if (e.key === ' ') {
+
+      // Ctrl+Z - undo
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
         e.preventDefault();
-        handlePlayPause();
+        handleUndo();
+      }
+
+      // Ctrl+Y - redo
+      if ((e.ctrlKey || e.metaKey) && e.key === 'y') {
+        e.preventDefault();
+        handleRedo();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedClipIds, selection, clips, isPlaying]);
+  }, [selectedClipIds, selection, clips, isPlaying, isRecording]);
+
+  const canRecord = !!devices.selectedVideoDeviceId && !!devices.selectedAudioDeviceId;
 
   const handleStartRecording = useCallback(async () => {
     const recordingStream = await getStream();
     if (recordingStream) {
       await startRecording(recordingStream);
+      setIsPlaying(false); // Stop playback when recording starts
     }
   }, [getStream, startRecording]);
 
   const handleStopRecording = useCallback(async () => {
     const newClip = await stopRecording();
     if (newClip) {
-      // Calculate start time for new clip (after all existing clips)
+      // Calculate start time for new clip (after all existing clips, no overlap)
       const lastEnd = clips.reduce((max, clip) => 
         Math.max(max, clip.startTime + clip.duration), 0
       );
@@ -158,8 +214,12 @@ const Index = () => {
     });
   }, []);
 
-  const handleClipMoveEnd = useCallback(() => {
-    pushState(clips);
+  const handleClipMoveEnd = useCallback((clipId: string, originalStartTime: number) => {
+    // Check if position actually changed
+    const clip = clips.find(c => c.id === clipId);
+    if (clip && clip.startTime !== originalStartTime) {
+      pushState(clips);
+    }
   }, [clips, pushState]);
 
   const handleDelete = useCallback(() => {
@@ -183,8 +243,7 @@ const Index = () => {
           return [clip];
         }
         
-        // Partial overlap - this would require actual video cutting
-        // For now, just remove clips that have any overlap
+        // Partial overlap - remove clips that have any overlap
         return [];
       });
       
@@ -193,6 +252,28 @@ const Index = () => {
       pushState(updatedClips);
     }
   }, [clips, selectedClipIds, selection, pushState]);
+
+  const handleDeleteAll = useCallback(() => {
+    if (clips.length === 0) return;
+    
+    // Revoke all blob URLs
+    clips.forEach(clip => {
+      URL.revokeObjectURL(clip.url);
+    });
+    
+    setClips([]);
+    setSelectedClipIds([]);
+    setSelection(null);
+    setPlayheadPosition(0);
+    setIsPlaying(false);
+    clearClipsFromStorage();
+    reset([]);
+    
+    toast({
+      title: 'Semua Dihapus',
+      description: 'Semua klip telah dihapus dari timeline',
+    });
+  }, [clips, reset, toast]);
 
   const handleCut = useCallback(() => {
     if (selectedClipIds.length !== 1) return;
@@ -206,8 +287,6 @@ const Index = () => {
     // Check if playhead is within the clip
     if (cutTime <= clipToCut.startTime || cutTime >= clipEnd) return;
     
-    // For actual cutting, we'd need to process the video
-    // This is a simplified visual representation
     toast({
       title: 'Fitur Terbatas',
       description: 'Pemotongan video memerlukan pemrosesan lanjutan. Fitur ini dalam pengembangan.',
@@ -234,8 +313,9 @@ const Index = () => {
   }, [redo]);
 
   const handlePlayPause = useCallback(() => {
+    if (clips.length === 0) return;
     setIsPlaying(prev => !prev);
-  }, []);
+  }, [clips.length]);
 
   const handleExport = useCallback(async () => {
     if (clips.length === 0) return;
@@ -259,8 +339,6 @@ const Index = () => {
     }
   }, [clips, toast]);
 
-  const canRecord = !!devices.selectedVideoDeviceId && !!devices.selectedAudioDeviceId;
-
   return (
     <div className="min-h-screen bg-background flex flex-col">
       {/* Header */}
@@ -270,6 +348,11 @@ const Index = () => {
             <Video className="h-5 w-5 text-primary" />
           </div>
           <h1 className="text-lg font-semibold text-foreground">Video Recorder</h1>
+        </div>
+        <div className="text-xs text-muted-foreground">
+          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">R</kbd> Rekam
+          <span className="mx-2">•</span>
+          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">Space</kbd> Play/Pause
         </div>
       </header>
 
@@ -319,11 +402,13 @@ const Index = () => {
                 canRedo={canRedo}
                 canDelete={selectedClipIds.length > 0 || (selection !== null && selection.endTime > selection.startTime)}
                 canExport={clips.length > 0}
+                canDeleteAll={clips.length > 0}
                 isExporting={isExporting}
                 zoom={zoom}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 onDelete={handleDelete}
+                onDeleteAll={handleDeleteAll}
                 onCut={handleCut}
                 onExport={handleExport}
                 onZoomIn={() => setZoom(prev => Math.min(200, prev + 20))}
@@ -339,6 +424,7 @@ const Index = () => {
               zoom={zoom}
               onClipSelect={handleClipSelect}
               onClipMove={handleClipMove}
+              onClipMoveEnd={handleClipMoveEnd}
               onSelectionChange={setSelection}
               onPlayheadChange={setPlayheadPosition}
             />
