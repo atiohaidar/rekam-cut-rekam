@@ -10,54 +10,54 @@ export function useFFmpeg() {
     const [loadProgress, setLoadProgress] = useState(0);
     const [loadStatus, setLoadStatus] = useState('');
 
-    const load = useCallback(async () => {
-        if (isLoaded || isLoading) return true;
+    const loadingRef = useRef(false);
 
+    const load = useCallback(async () => {
+        if (isLoaded || loadingRef.current) return true;
+
+        loadingRef.current = true;
         setIsLoading(true);
         setLoadError(null);
         setLoadProgress(0);
         setLoadStatus('Mempersiapkan...');
 
         const loadLogic = async () => {
-            const ffmpeg = new FFmpeg();
+            try {
+                const ffmpeg = new FFmpeg();
 
-            // Set up logging for progress tracking
-            ffmpeg.on('log', ({ message }) => {
-                console.log('FFmpeg:', message);
-            });
+                ffmpeg.on('log', ({ message }) => {
+                    console.log('FFmpeg:', message);
+                });
 
-            setLoadStatus('Mengunduh FFmpeg core...');
-            setLoadProgress(20);
+                ffmpeg.on('progress', ({ progress }) => {
+                    setLoadProgress(Math.round(progress * 100));
+                });
 
-            // Load FFmpeg core with progress tracking
-            // Menggunakan jsDelivr sebagai alternatif unpkg yang lebih stabil
-            const baseURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
+                setLoadStatus('Mengunduh FFmpeg core...');
+                const baseURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
 
-            setLoadStatus('Mengunduh core JavaScript...');
-            const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript');
-            setLoadProgress(50);
+                const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript');
+                const wasmURL = await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm');
 
-            setLoadStatus('Mengunduh WebAssembly...');
-            const wasmURL = await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm');
-            setLoadProgress(70);
+                setLoadStatus('Menginisialisasi FFmpeg...');
+                await ffmpeg.load({
+                    coreURL,
+                    wasmURL,
+                });
 
-            setLoadStatus('Menginisialisasi FFmpeg...');
-            await ffmpeg.load({
-                coreURL,
-                wasmURL,
-            });
-
-            setLoadProgress(100);
-            setLoadStatus('Selesai!');
-
-            ffmpegRef.current = ffmpeg;
-            setIsLoaded(true);
-            setIsLoading(false);
-            return true;
+                ffmpegRef.current = ffmpeg;
+                setIsLoaded(true);
+                setIsLoading(false);
+                loadingRef.current = false;
+                setLoadStatus('Selesai!');
+                return true;
+            } catch (err) {
+                loadingRef.current = false;
+                throw err;
+            }
         };
 
         try {
-            // Add 60s timeout
             const timeoutPromise = new Promise((_, reject) =>
                 setTimeout(() => reject(new Error('Load timed out (60s)')), 60000)
             );
@@ -68,12 +68,13 @@ export function useFFmpeg() {
             const errorMessage = error instanceof Error ? error.message : 'Failed to load FFmpeg';
             setLoadError(errorMessage);
             setIsLoading(false);
+            loadingRef.current = false;
             setLoadProgress(0);
             setLoadStatus('');
             console.error('FFmpeg load error:', error);
             return false;
         }
-    }, [isLoaded, isLoading]);
+    }, [isLoaded]); // Only depend on isLoaded to prevent loops
 
     const cutVideo = useCallback(async (
         videoBlob: Blob,
@@ -199,35 +200,42 @@ export function useFFmpeg() {
             const output1FileName = 'output1.webm';
             const output2FileName = 'output2.webm';
 
-            // Write input file
             await ffmpeg.writeFile(inputFileName, await fetchFile(videoBlob));
 
-            // First part: from start to splitTime
+            // Log for debugging
+            console.log(`Starting real split at ${splitTime}s of total ${totalDuration}s`);
+
+            // Use faster seeking (-ss before -i) and better settings for part 1
             await ffmpeg.exec([
-                '-i', inputFileName,
+                '-ss', '0',
                 '-t', splitTime.toString(),
+                '-i', inputFileName,
                 '-c', 'copy',
+                '-avoid_negative_ts', '1',
                 output1FileName
             ]);
 
-            // Second part: from splitTime to end
-            const secondPartDuration = totalDuration - splitTime;
+            // For part 2, use fast seeking (-ss before -i)
+            // If copy fails (Aborted), we might need to re-encode, but let's try robust copy first
             await ffmpeg.exec([
-                '-i', inputFileName,
                 '-ss', splitTime.toString(),
-                '-t', secondPartDuration.toString(),
+                '-i', inputFileName,
                 '-c', 'copy',
+                '-avoid_negative_ts', '1',
                 output2FileName
             ]);
 
-            // Read output files
-            const data1 = await ffmpeg.readFile(output1FileName);
-            const data2 = await ffmpeg.readFile(output2FileName);
+            const data1 = await ffmpeg.readFile(output1FileName) as Uint8Array;
+            const data2 = await ffmpeg.readFile(output2FileName) as Uint8Array;
+
+            // Safety check: if video data is missing, we might have an issue
+            if (data1.length < 100 || data2.length < 100) {
+                throw new Error('FFmpeg generated invalid/empty output');
+            }
 
             const firstPart = new Blob([new Uint8Array(data1 as Uint8Array).buffer], { type: 'video/webm' });
             const secondPart = new Blob([new Uint8Array(data2 as Uint8Array).buffer], { type: 'video/webm' });
 
-            // Cleanup
             await ffmpeg.deleteFile(inputFileName);
             await ffmpeg.deleteFile(output1FileName);
             await ffmpeg.deleteFile(output2FileName);
@@ -235,6 +243,15 @@ export function useFFmpeg() {
             return { firstPart, secondPart };
         } catch (error) {
             console.error('Error splitting video:', error);
+            // If it failed, let's clean up if possible
+            try {
+                const ffmpeg = ffmpegRef.current;
+                if (ffmpeg) {
+                    await ffmpeg.deleteFile('input.webm').catch(() => { });
+                    await ffmpeg.deleteFile('output1.webm').catch(() => { });
+                    await ffmpeg.deleteFile('output2.webm').catch(() => { });
+                }
+            } catch (e) { }
             return null;
         }
     }, [isLoaded]);

@@ -1,24 +1,59 @@
-import React, { useState, useCallback, useEffect } from 'react';
-import { Video } from 'lucide-react';
-import { DeviceSelector } from '@/components/DeviceSelector';
-import { VideoPreview } from '@/components/VideoPreview';
-import { RecordingControls } from '@/components/RecordingControls';
-import { Timeline } from '@/components/Timeline';
-import { Toolbar } from '@/components/Toolbar';
-import { useMediaDevices } from '@/hooks/useMediaDevices';
-import { useRecorder } from '@/hooks/useRecorder';
-import { useEditorHistory } from '@/hooks/useEditorHistory';
-// import { useFFmpeg } from '@/hooks/useFFmpeg';
-import { useToast } from '@/hooks/use-toast';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useClipStorage } from '@/hooks/useClipStorage';
-import { usePlayback } from '@/hooks/usePlayback';
 import { useClipEditor } from '@/hooks/useClipEditor';
+import { useRecorder } from '@/hooks/useRecorder';
+import { useFFmpeg } from '@/hooks/useFFmpeg';
 import { useVideoExport } from '@/hooks/useVideoExport';
+import { useMediaDevices } from '@/hooks/useMediaDevices';
 import { useRecordingManager } from '@/hooks/useRecordingManager';
-import { Selection } from '@/types/editor';
+import { VideoPreview } from '@/components/VideoPreview';
+import { Toolbar } from '@/components/Toolbar';
+import { DeviceSelector } from '@/components/DeviceSelector';
+import { RecordingControls } from '@/components/RecordingControls';
+import { AdvancedTimeline } from '@/components/AdvancedTimeline';
+import { Header } from '@/components/Header';
+import { Clip } from '@/types/editor';
+import { toast } from 'sonner';
 
 const Index = () => {
-  const { toast } = useToast();
+  const [zoom, setZoom] = useState(50);
+  const [playheadPosition, setPlayheadPosition] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  const { clips, setClips, addClip, updateClip, deleteClip, deleteAllClips } = useClipStorage();
+
+  const { isLoaded: isFFmpegLoaded, isLoading: isFFmpegLoading, loadError: ffmpegError, concatenateVideos, splitVideoAtTime, load: loadFFmpeg } = useFFmpeg();
+  const {
+    selectedClipIds,
+    selection,
+    handleClipSelect,
+    setSelection,
+    handleClipMove,
+    handleClipMoveEnd,
+    handleDelete,
+    handleDeleteAll,
+    handleCut,
+    handleCompact,
+    canUndo,
+    canRedo,
+    handleUndo,
+    handleRedo,
+    pushState,
+  } = useClipEditor({
+    clips,
+    setClips,
+    playheadPosition,
+    splitVideoAtTime,
+    isFFmpegLoaded
+  });
+
+  const { isExporting, handleExport } = useVideoExport({
+    clips,
+    isFFmpegLoaded,
+    isFFmpegLoading,
+    concatenateVideos,
+    loadFFmpeg,
+  });
 
   // Media devices
   const {
@@ -28,43 +63,20 @@ const Index = () => {
     selectVideoDevice,
     selectAudioDevice,
     getStream,
-    stopStream,
     refreshDevices,
+    stopStream,
   } = useMediaDevices();
 
-  // Recording
   const {
     isRecording,
-    recordingDuration,
-    formattedDuration,
+    recordingDuration: recordingTime,
     startRecording,
     stopRecording,
   } = useRecorder();
 
-  // Clip storage
-  const { clips, setClips, isLoaded } = useClipStorage();
-
-  // Editor state
-  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [zoom, setZoom] = useState(50);
-
-  // History
-  const { canUndo, canRedo, pushState, undo, redo, reset } = useEditorHistory(clips);
-
-  // Playback
-  const {
-    playheadPosition,
-    setPlayheadPosition,
-    isPlaying,
-    setIsPlaying,
-    handlePlayPause
-  } = usePlayback({ clips });
-
   // Recording manager
   const {
     recordingClipId,
-    setRecordingClipId,
     handleStartRecording,
     handleStopRecording,
   } = useRecordingManager({
@@ -76,52 +88,8 @@ const Index = () => {
     stopRecording,
     setIsPlaying,
     isRecording,
-    recordingDuration,
+    recordingDuration: recordingTime,
   });
-
-  // Clip editor
-  const {
-    handleClipSelect,
-    handleClipMove,
-    handleClipMoveEnd,
-    handleDelete,
-    handleDeleteAll,
-    handleCut,
-    handleCompact,
-  } = useClipEditor({
-    clips,
-    setClips,
-    selectedClipIds,
-    setSelectedClipIds,
-    selection,
-    setSelection,
-    playheadPosition,
-    pushState,
-    isFFmpegLoaded: true, // Mocked
-    isFFmpegLoading: false, // Mocked
-    splitVideoAtTime: async () => null, // Mocked
-    loadFFmpeg: async () => true, // Mocked
-  });
-
-  // Video export
-  const { isExporting, handleExport } = useVideoExport({
-    clips,
-    isFFmpegLoaded: false, // Mocked as false to trigger the "Not Available" logic if needed, but we will update useVideoExport to just show a toast.
-    isFFmpegLoading: false,
-    concatenateVideos: async () => null,
-    loadFFmpeg: async () => false,
-  });
-
-  // Show device errors
-  useEffect(() => {
-    if (deviceError) {
-      toast({
-        title: 'Error Perangkat',
-        description: deviceError,
-        variant: 'destructive',
-      });
-    }
-  }, [deviceError, toast]);
 
   // Get stream when devices change
   useEffect(() => {
@@ -130,116 +98,95 @@ const Index = () => {
     }
   }, [devices.selectedVideoDeviceId, devices.selectedAudioDeviceId, isRecording, getStream]);
 
+  // Error handling
+  useEffect(() => {
+    if (deviceError) {
+      toast.error(deviceError);
+    }
+  }, [deviceError]);
+
+  const handlePlayPause = () => {
+    setIsPlaying(!isPlaying);
+  };
+
+  const isClipUnderPlayhead = clips.some(c =>
+    playheadPosition >= c.startTime && playheadPosition < (c.startTime + c.duration)
+  );
+  const canCut = (selectedClipIds.length > 0 || isClipUnderPlayhead) && clips.length > 0;
+
+  // Auto-load FFmpeg on mount
+  useEffect(() => {
+    loadFFmpeg();
+  }, [loadFFmpeg]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore if user is typing in an input
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
 
-      const canRecord = !!devices.selectedVideoDeviceId && !!devices.selectedAudioDeviceId;
-
-      if (e.key === 'r' || e.key === 'R') {
-        e.preventDefault();
-        if (isRecording) {
-          handleStopRecording();
-        } else if (canRecord) {
-          handleStartRecording();
-        }
-        return;
-      }
-
-      if (e.key === ' ') {
-        e.preventDefault();
-        if (isRecording) {
-          handleStopRecording();
-        } else {
+      switch (e.code) {
+        case 'Space':
+          e.preventDefault();
           handlePlayPause();
-        }
-        return;
-      }
-
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedClipIds.length > 0 || selection) {
-          handleDelete();
-        }
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
-        e.preventDefault();
-        handleUndo();
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key === 'y') {
-        e.preventDefault();
-        handleRedo();
+          break;
+        case 'KeyR':
+          if (!isRecording) {
+            handleStartRecording();
+          } else {
+            handleStopRecording();
+          }
+          break;
+        case 'KeyC':
+          if (canCut) handleCut();
+          break;
+        case 'Delete':
+        case 'Backspace':
+          if (selectedClipIds.length > 0) handleDelete();
+          break;
+        case 'KeyZ':
+          if (e.ctrlKey || e.metaKey) {
+            if (e.shiftKey) {
+              if (canRedo) handleRedo();
+            } else {
+              if (canUndo) handleUndo();
+            }
+          }
+          break;
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    devices.selectedVideoDeviceId,
-    devices.selectedAudioDeviceId,
-    selectedClipIds,
-    selection,
-    isPlaying,
     isRecording,
     handleStartRecording,
     handleStopRecording,
     handlePlayPause,
+    canCut,
+    handleCut,
+    selectedClipIds,
     handleDelete,
+    canUndo,
+    canRedo,
+    handleUndo,
+    handleRedo
   ]);
 
-  const handleUndo = useCallback(() => {
-    const prevClips = undo();
-    if (prevClips) {
-      setClips(prevClips);
-      setSelectedClipIds([]);
-      setSelection(null);
-    }
-  }, [undo, setClips]);
-
-  const handleRedo = useCallback(() => {
-    const nextClips = redo();
-    if (nextClips) {
-      setClips(nextClips);
-      setSelectedClipIds([]);
-      setSelection(null);
-    }
-  }, [redo, setClips]);
-
-  const handleDeleteAllWithClear = useCallback(async () => {
+  const handleDeleteAllWithClear = () => {
     handleDeleteAll();
     setPlayheadPosition(0);
-    setIsPlaying(false);
-    reset([]);
-  }, [handleDeleteAll, setPlayheadPosition, setIsPlaying, reset]);
-
-  const canRecord = !!devices.selectedVideoDeviceId && !!devices.selectedAudioDeviceId;
+  };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
-      {/* Header */}
-      <header className="h-14 border-b border-border px-4 flex items-center justify-between bg-card">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center">
-            <Video className="h-5 w-5 text-primary" />
-          </div>
-          <h1 className="text-lg font-semibold text-foreground">Video Recorder</h1>
-          <span className="text-xs text-secondary-foreground px-2 py-0.5 rounded bg-secondary">Lite Mode (No FFmpeg)</span>
-        </div>
-        <div className="text-xs text-muted-foreground">
-          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">R</kbd> Rekam
-          <span className="mx-2">•</span>
-          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">Space</kbd> Play/Pause
-        </div>
-      </header>
+    <div className="flex flex-col h-screen bg-background overflow-hidden font-sans">
+      <Header isFFmpegLoaded={isFFmpegLoaded} isFFmpegLoading={isFFmpegLoading} loadError={ffmpegError} />
 
-      {/* Main content */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left panel - Device selector */}
-        <aside className="w-72 border-r border-border p-4 bg-card/50 overflow-y-auto">
+        {/* Sidebar for Controls */}
+        <aside className="w-80 border-r border-border p-4 bg-card/30 overflow-y-auto flex flex-col gap-6">
           <DeviceSelector
             devices={devices}
             onVideoDeviceChange={selectVideoDevice}
@@ -247,22 +194,18 @@ const Index = () => {
             onRefresh={refreshDevices}
             disabled={isRecording}
           />
-
-          <div className="mt-6">
-            <RecordingControls
-              isRecording={isRecording}
-              formattedDuration={formattedDuration}
-              canRecord={canRecord}
-              onStartRecording={handleStartRecording}
-              onStopRecording={handleStopRecording}
-            />
-          </div>
+          <RecordingControls
+            isRecording={isRecording}
+            formattedDuration={`${Math.floor(recordingTime / 60).toString().padStart(2, '0')}:${(recordingTime % 60).toString().padStart(2, '0')}`}
+            canRecord={!!stream}
+            onStartRecording={handleStartRecording}
+            onStopRecording={handleStopRecording}
+          />
         </aside>
 
-        {/* Main area */}
-        <main className="flex-1 flex flex-col overflow-hidden">
-          {/* Video preview */}
-          <div className="flex-1 p-4 min-h-0">
+        <main className="flex-1 flex flex-col overflow-hidden bg-black/5">
+          {/* Top part - Preview (Maximized) */}
+          <div className="flex-1 relative overflow-hidden flex flex-col items-center justify-center p-6">
             <VideoPreview
               stream={stream}
               isRecording={isRecording}
@@ -274,13 +217,14 @@ const Index = () => {
             />
           </div>
 
-          {/* Bottom panel - Timeline */}
-          <div className="border-t border-border bg-card/50">
-            <div className="p-3">
+          {/* Bottom panel - Toolbar & Timeline */}
+          <div className="border-t border-border bg-card/50 backdrop-blur-sm">
+            <div className="px-4 py-2">
               <Toolbar
                 canUndo={canUndo}
                 canRedo={canRedo}
-                canDelete={selectedClipIds.length > 0 || (selection !== null && selection.endTime > selection.startTime)}
+                canDelete={selectedClipIds.length > 0}
+                canCut={canCut}
                 canExport={clips.length > 0}
                 canDeleteAll={clips.length > 0}
                 isExporting={isExporting}
@@ -297,19 +241,18 @@ const Index = () => {
               />
             </div>
 
-            <Timeline
-              clips={clips}
-              selectedClipIds={selectedClipIds}
-              selection={selection}
-              playheadPosition={playheadPosition}
-              zoom={zoom}
-              recordingClipId={recordingClipId}
-              onClipSelect={handleClipSelect}
-              onClipMove={handleClipMove}
-              onClipMoveEnd={handleClipMoveEnd}
-              onSelectionChange={setSelection}
-              onPlayheadChange={setPlayheadPosition}
-            />
+            <div className="h-auto bg-background/50 relative border-t border-border">
+              <AdvancedTimeline
+                clips={clips}
+                selectedClipIds={selectedClipIds}
+                playheadPosition={playheadPosition}
+                onClipSelect={handleClipSelect}
+                onClipMove={handleClipMove}
+                onPlayheadChange={setPlayheadPosition}
+                onSelectionChange={setSelection}
+                zoom={zoom}
+              />
+            </div>
           </div>
         </main>
       </div>

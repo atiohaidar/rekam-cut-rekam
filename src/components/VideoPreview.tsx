@@ -54,34 +54,52 @@ export function VideoPreview({
 
     const clipTime = playheadPosition - currentClip.startTime;
     const offset = currentClip.sourceOffset || 0;
+    const targetTime = offset + clipTime;
+
+    const syncTime = () => {
+      // Only sync if the difference is significant to avoid infinite loops/jitter
+      if (Math.abs(video.currentTime - targetTime) > 0.1) {
+        // Wrap in try-catch because seeking can fail if duration isn't known yet
+        try {
+          video.currentTime = targetTime;
+        } catch (e) {
+          console.warn('Seeking failed, metadata might not be ready yet');
+        }
+      }
+    };
 
     if (video.src !== currentClip.url) {
       video.src = currentClip.url;
-      // Seek to correct start position + progress
-      video.currentTime = offset + clipTime;
-    }
-
-    if (isPlaying) {
-      video.play().catch(console.error);
-
-      // Sync check (if video drift happens)
-      const expectedTime = (currentClip.sourceOffset || 0) + clipTime;
-      if (Math.abs(video.currentTime - expectedTime) > 0.5) {
-        video.currentTime = expectedTime;
-      }
+      // Wait for metadata to avoid ERR_REQUEST_RANGE_NOT_SATISFIABLE
+      video.onloadedmetadata = () => {
+        syncTime();
+        if (isPlaying) video.play().catch(console.error);
+      };
     } else {
-      video.pause();
-      video.currentTime = (currentClip.sourceOffset || 0) + clipTime;
+      syncTime();
+      if (isPlaying && video.paused) {
+        video.play().catch(console.error);
+      } else if (!isPlaying && !video.paused) {
+        video.pause();
+      }
     }
   }, [currentClip, isPlaying, playheadPosition, showLivePreview]);
 
   const handleTimeUpdate = useCallback(() => {
     const video = playbackVideoRef.current;
-    if (!video || !currentClip) return;
+    if (!video || !currentClip || isRecording || isPlaying === false) return;
 
-    const newPosition = currentClip.startTime + video.currentTime;
-    onTimeUpdate(newPosition);
-  }, [currentClip, onTimeUpdate]);
+    // The playhead position should be:
+    // (Current Video Time - Absolute Start in Source) + Clip's Start Time on Timeline
+    const offset = currentClip.sourceOffset || 0;
+    const clipProgress = video.currentTime - offset;
+    const newPosition = currentClip.startTime + clipProgress;
+
+    // Only update if the change is significant to prevent jitter
+    if (Math.abs(newPosition - playheadPosition) > 0.01) {
+      onTimeUpdate(newPosition);
+    }
+  }, [currentClip, onTimeUpdate, isRecording, isPlaying, playheadPosition]);
 
   const formatTime = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
@@ -94,8 +112,8 @@ export function VideoPreview({
   );
 
   return (
-    <div className="video-preview flex flex-col">
-      <div className="relative aspect-video bg-black">
+    <div className="video-preview flex flex-col w-full h-full max-w-screen-xl mx-auto py-2">
+      <div className="relative flex-1 bg-black rounded-xl overflow-hidden shadow-2xl border border-white/10 group">
         {/* Live preview video */}
         <video
           ref={liveVideoRef}

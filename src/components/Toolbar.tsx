@@ -21,6 +21,7 @@ interface ToolbarProps {
   canUndo: boolean;
   canRedo: boolean;
   canDelete: boolean;
+  canCut: boolean;
   canExport: boolean;
   canDeleteAll: boolean;
   isExporting: boolean;
@@ -40,6 +41,7 @@ export function Toolbar({
   canUndo,
   canRedo,
   canDelete,
+  canCut,
   canExport,
   canDeleteAll,
   isExporting,
@@ -95,7 +97,7 @@ export function Toolbar({
               variant="ghost"
               size="icon"
               onClick={onCut}
-              disabled={!canDelete}
+              disabled={!canCut}
               className="toolbar-btn"
             >
               <Scissors className="h-4 w-4" />
@@ -192,7 +194,7 @@ export function Toolbar({
         className="bg-primary hover:bg-primary/90 text-primary-foreground"
       >
         <Download className="h-4 w-4 mr-2" />
-        {isExporting ? 'Mengekspor...' : 'Export MP4'}
+        {isExporting ? 'Mengekspor...' : 'Export WebM'}
       </Button>
     </div>
   );

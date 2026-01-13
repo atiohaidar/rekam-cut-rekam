@@ -13,6 +13,7 @@ export function useMediaDevices() {
   const [error, setError] = useState<string | null>(null);
 
   const enumerateDevices = useCallback(async () => {
+    if (!navigator.mediaDevices) return;
     try {
       // Request permission first to get device labels
       await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
@@ -44,7 +45,7 @@ export function useMediaDevices() {
   }, []);
 
   const getStream = useCallback(async () => {
-    if (!devices.selectedVideoDeviceId || !devices.selectedAudioDeviceId) {
+    if (!navigator.mediaDevices || !devices.selectedVideoDeviceId || !devices.selectedAudioDeviceId) {
       return null;
     }
 
@@ -87,14 +88,20 @@ export function useMediaDevices() {
   }, []);
 
   useEffect(() => {
-    enumerateDevices();
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+      enumerateDevices();
+    } else {
+      setError('MediaDevices API tidak tersedia. Jika menggunakan IP local, pastikan menggunakan localhost atau HTTPS.');
+    }
   }, [enumerateDevices]);
 
   useEffect(() => {
-    navigator.mediaDevices.addEventListener('devicechange', enumerateDevices);
-    return () => {
-      navigator.mediaDevices.removeEventListener('devicechange', enumerateDevices);
-    };
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+      navigator.mediaDevices.addEventListener('devicechange', enumerateDevices);
+      return () => {
+        navigator.mediaDevices.removeEventListener('devicechange', enumerateDevices);
+      };
+    }
   }, [enumerateDevices]);
 
   // Cleanup on unmount

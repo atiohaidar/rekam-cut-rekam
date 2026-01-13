@@ -1,39 +1,27 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Clip, Selection } from '@/types/editor';
 import { useToast } from '@/hooks/use-toast';
+import { useEditorHistory } from './useEditorHistory';
 
-interface UseClipEditorProps {
+interface UseClipEditorArgs {
     clips: Clip[];
     setClips: React.Dispatch<React.SetStateAction<Clip[]>>;
-    selectedClipIds: string[];
-    setSelectedClipIds: React.Dispatch<React.SetStateAction<string[]>>;
-    selection: Selection | null;
-    setSelection: (selection: Selection | null) => void;
     playheadPosition: number;
-    pushState: (clips: Clip[]) => void;
-    isFFmpegLoaded: boolean;
-    isFFmpegLoading: boolean;
-    splitVideoAtTime: (blob: Blob, time: number, duration: number) => Promise<{ firstPart: Blob; secondPart: Blob } | null>;
-    loadFFmpeg: () => Promise<boolean>;
+    splitVideoAtTime?: (blob: Blob, splitTime: number, totalDuration: number) => Promise<{ firstPart: Blob; secondPart: Blob } | null>;
+    isFFmpegLoaded?: boolean;
 }
 
 export function useClipEditor({
     clips,
     setClips,
-    selectedClipIds,
-    setSelectedClipIds,
-    selection,
-    setSelection,
     playheadPosition,
-    pushState,
-    isFFmpegLoaded,
-    isFFmpegLoading,
     splitVideoAtTime,
-    loadFFmpeg,
-}: UseClipEditorProps) {
+    isFFmpegLoaded = false,
+}: UseClipEditorArgs) {
     const { toast } = useToast();
-
-    // ... (existing handlers: handleClipSelect, handleClipMove, handleClipMoveEnd, handleDelete, handleDeleteAll)
+    const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+    const [selection, setSelection] = useState<Selection | null>(null);
+    const { canUndo, canRedo, pushState, undo, redo } = useEditorHistory(clips);
 
     const handleClipSelect = useCallback((clipId: string, multi?: boolean) => {
         setSelectedClipIds(prev => {
@@ -45,7 +33,7 @@ export function useClipEditor({
             return [clipId];
         });
         setSelection(null);
-    }, [setSelectedClipIds, setSelection]);
+    }, []);
 
     const handleClipMove = useCallback((clipId: string, newStartTime: number) => {
         setClips(prev => {
@@ -104,63 +92,101 @@ export function useClipEditor({
             setSelection(null);
             pushState(updatedClips);
         }
-    }, [clips, selectedClipIds, selection, setClips, setSelectedClipIds, setSelection, pushState]);
+    }, [clips, selectedClipIds, selection, setClips, pushState]);
 
     const handleDeleteAll = useCallback(() => {
         if (clips.length === 0) return;
-        clips.forEach(clip => URL.revokeObjectURL(clip.url));
         setClips([]);
         setSelectedClipIds([]);
         setSelection(null);
+        pushState([]);
         toast({
             title: 'Semua Dihapus',
             description: 'Semua klip telah dihapus dari timeline',
         });
-    }, [clips, setClips, setSelectedClipIds, setSelection, toast]);
+    }, [clips, setClips, pushState, toast]);
 
     const handleCut = useCallback(async () => {
-        if (selectedClipIds.length !== 1) {
+        let clipIdToCut = selectedClipIds[0];
+
+        if (!clipIdToCut) {
+            const clipUnderPlayhead = clips.find(c =>
+                playheadPosition >= c.startTime && playheadPosition < (c.startTime + c.duration)
+            );
+            if (clipUnderPlayhead) {
+                clipIdToCut = clipUnderPlayhead.id;
+            }
+        }
+
+        if (!clipIdToCut) {
             toast({
-                title: 'Pilih Satu Klip',
-                description: 'Pilih tepat satu klip untuk dipotong',
-                variant: 'default',
+                title: 'Pilih Klip',
+                description: 'Pilih klip atau letakkan playhead di atas video untuk dipotong',
             });
             return;
         }
 
-        const clipToCut = clips.find(c => c.id === selectedClipIds[0]);
+        const clipToCut = clips.find(c => c.id === clipIdToCut);
         if (!clipToCut) return;
 
         const cutTime = playheadPosition;
         const clipEnd = clipToCut.startTime + clipToCut.duration;
 
         if (cutTime <= clipToCut.startTime || cutTime >= clipEnd) {
-            toast({
-                title: 'Posisi Tidak Valid',
-                description: 'Playhead harus berada di dalam klip yang dipilih',
-                variant: 'default',
-            });
+            toast({ title: 'Posisi Tidak Valid', description: 'Garis merah harus berada di dalam video' });
             return;
         }
 
-        /* 
-         * VIRTUAL CUTTING LOGIC (No FFmpeg)
-         * - Creates two clips sharing the same source Blob/URL
-         * - Uses sourceOffset to define start point in source video
-         */
-
         const relativeCutTime = cutTime - clipToCut.startTime;
+
+        // REAL CUT with FFmpeg
+        if (isFFmpegLoaded && splitVideoAtTime && clipToCut.blob) {
+            toast({ title: 'Memproses Potongan...', description: 'Mohon tunggu sebentar...' });
+
+            try {
+                // We need the absolute time within the original source
+                const absoluteSplitTime = (clipToCut.sourceOffset || 0) + relativeCutTime;
+                const result = await splitVideoAtTime(clipToCut.blob, absoluteSplitTime, clipToCut.duration + (clipToCut.sourceOffset || 0));
+
+                if (result) {
+                    const firstClip: Clip = {
+                        ...clipToCut,
+                        id: `clip-${Date.now()}-1`,
+                        blob: result.firstPart,
+                        url: URL.createObjectURL(result.firstPart),
+                        duration: relativeCutTime,
+                        sourceOffset: 0 // New file starts at 0
+                    };
+
+                    const secondClip: Clip = {
+                        ...clipToCut,
+                        id: `clip-${Date.now()}-2`,
+                        startTime: cutTime,
+                        blob: result.secondPart,
+                        url: URL.createObjectURL(result.secondPart),
+                        duration: clipToCut.duration - relativeCutTime,
+                        sourceOffset: 0 // New file starts at 0
+                    };
+
+                    const updatedClips = clips.filter(c => c.id !== clipToCut.id);
+                    updatedClips.push(firstClip, secondClip);
+                    updatedClips.sort((a, b) => a.startTime - b.startTime);
+
+                    setClips(updatedClips);
+                    setSelectedClipIds([]);
+                    pushState(updatedClips);
+                    toast({ title: 'Berhasil!', description: 'Video berhasil dipotong fisiknya.' });
+                    return;
+                }
+            } catch (err) {
+                console.error('FFmpeg Cut Error:', err);
+                toast({ title: 'Error', description: 'Gagal memotong video, menggunakan virtual cut sebagai backup.', variant: 'destructive' });
+            }
+        }
+
+        // VIRTUAL CUT (Backup if FFmpeg fails or not loaded)
         const currentOffset = clipToCut.sourceOffset || 0;
-
-        // Clip 1: Same start, shorter duration
-        const firstClip: Clip = {
-            ...clipToCut,
-            id: `clip-${Date.now()}-1`,
-            duration: relativeCutTime,
-            // sourceOffset remains same
-        };
-
-        // Clip 2: Starts later, remaining duration
+        const firstClip: Clip = { ...clipToCut, id: `clip-${Date.now()}-1`, duration: relativeCutTime };
         const secondClip: Clip = {
             ...clipToCut,
             id: `clip-${Date.now()}-2`,
@@ -169,24 +195,16 @@ export function useClipEditor({
             duration: clipToCut.duration - relativeCutTime,
         };
 
-        const updatedClips = clips.map(clip =>
-            clip.id === clipToCut.id ? null : clip
-        ).filter(Boolean) as Clip[];
-
+        const updatedClips = clips.map(clip => clip.id === clipToCut.id ? null : clip).filter(Boolean) as Clip[];
         updatedClips.push(firstClip, secondClip);
         updatedClips.sort((a, b) => a.startTime - b.startTime);
-
-        // Note: The original clip's URL is reused, so we don't revoke it.
 
         setClips(updatedClips);
         setSelectedClipIds([]);
         pushState(updatedClips);
 
-        toast({
-            title: 'Berhasil Dipotong',
-            description: 'Klip telah dipisah (Virtual Cut).',
-        });
-    }, [clips, selectedClipIds, playheadPosition, setClips, setSelectedClipIds, pushState, toast]);
+        toast({ title: 'Virtual Cut', description: 'Dipisahkan secara visual (Non-FFmpeg).' });
+    }, [clips, selectedClipIds, playheadPosition, setClips, pushState, toast, isFFmpegLoaded, splitVideoAtTime]);
 
     const handleCompact = useCallback(() => {
         if (clips.length === 0) return;
@@ -200,7 +218,6 @@ export function useClipEditor({
                 return newClip;
             });
 
-            // Only update history if changes were made
             const hasChanges = compacted.some((c, i) => Math.abs(c.startTime - sorted[i].startTime) > 0.001);
             if (hasChanges) {
                 pushState(compacted);
@@ -214,7 +231,25 @@ export function useClipEditor({
         });
     }, [clips, setClips, pushState, toast]);
 
+    const handleUndo = useCallback(() => {
+        const previousClips = undo();
+        if (previousClips) {
+            setClips(previousClips);
+        }
+    }, [undo, setClips]);
+
+    const handleRedo = useCallback(() => {
+        const nextClips = redo();
+        if (nextClips) {
+            setClips(nextClips);
+        }
+    }, [redo, setClips]);
+
     return {
+        selectedClipIds,
+        setSelectedClipIds,
+        selection,
+        setSelection,
         handleClipSelect,
         handleClipMove,
         handleClipMoveEnd,
@@ -222,5 +257,11 @@ export function useClipEditor({
         handleDeleteAll,
         handleCut,
         handleCompact,
+        canUndo,
+        canRedo,
+        handleUndo,
+        handleRedo,
+        pushState,
     };
 }
+

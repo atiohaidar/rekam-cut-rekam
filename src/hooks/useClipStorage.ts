@@ -13,6 +13,26 @@ export function useClipStorage() {
     const [clips, setClips] = useState<Clip[]>([]);
     const [isLoaded, setIsLoaded] = useState(false);
     const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const usedUrlsRef = useRef<Set<string>>(new Set());
+
+    // Clean up unused blob URLs (Garbage Collector)
+    useEffect(() => {
+        if (!isLoaded) return;
+
+        // Current list of URLs actually in use
+        const currentUrls = new Set(clips.map(c => c.url));
+
+        // Find URLs that were previously used but are no longer in 'clips'
+        usedUrlsRef.current.forEach(url => {
+            if (!currentUrls.has(url) && url.startsWith('blob:')) {
+                console.log('Garbage Collector: Revoking unused URL:', url);
+                URL.revokeObjectURL(url);
+            }
+        });
+
+        // Update tracking ref
+        usedUrlsRef.current = currentUrls;
+    }, [clips, isLoaded]);
 
     // Load clips from storage on mount
     useEffect(() => {
@@ -54,6 +74,22 @@ export function useClipStorage() {
         };
     }, [clips, isLoaded]);
 
+    const addClip = (clip: Clip) => {
+        setClips(prev => [...prev, clip]);
+    };
+
+    const updateClip = (id: string, updates: Partial<Clip>) => {
+        setClips(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    };
+
+    const deleteClip = (id: string) => {
+        setClips(prev => prev.filter(c => c.id !== id));
+    };
+
+    const deleteAllClips = () => {
+        setClips([]);
+    };
+
     const clearStorage = async () => {
         await clearClipsFromIndexedDB();
     };
@@ -61,6 +97,10 @@ export function useClipStorage() {
     return {
         clips,
         setClips,
+        addClip,
+        updateClip,
+        deleteClip,
+        deleteAllClips,
         isLoaded,
         clearStorage,
     };
