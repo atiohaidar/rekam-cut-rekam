@@ -7,6 +7,7 @@ import {
   Download,
   ZoomIn,
   ZoomOut,
+  XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,11 +21,13 @@ interface ToolbarProps {
   canRedo: boolean;
   canDelete: boolean;
   canExport: boolean;
+  canDeleteAll: boolean;
   isExporting: boolean;
   zoom: number;
   onUndo: () => void;
   onRedo: () => void;
   onDelete: () => void;
+  onDeleteAll: () => void;
   onCut: () => void;
   onExport: () => void;
   onZoomIn: () => void;
@@ -36,11 +39,13 @@ export function Toolbar({
   canRedo,
   canDelete,
   canExport,
+  canDeleteAll,
   isExporting,
   zoom,
   onUndo,
   onRedo,
   onDelete,
+  onDeleteAll,
   onCut,
   onExport,
   onZoomIn,
@@ -109,6 +114,21 @@ export function Toolbar({
             </Button>
           </TooltipTrigger>
           <TooltipContent>Hapus (Delete)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onDeleteAll}
+              disabled={!canDeleteAll}
+              className="toolbar-btn text-destructive hover:text-destructive"
+            >
+              <XCircle className="h-4 w-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Hapus Semua</TooltipContent>
         </Tooltip>
 
         <div className="w-px h-6 bg-border mx-1" />

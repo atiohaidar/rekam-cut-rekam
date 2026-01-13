@@ -1,5 +1,6 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { Clip, Selection } from '@/types/editor';
+import { findNonOverlappingPosition, getDragDirection } from '@/utils/timelineUtils';
 
 interface TimelineProps {
   clips: Clip[];
@@ -9,6 +10,7 @@ interface TimelineProps {
   zoom: number;
   onClipSelect: (clipId: string, multi?: boolean) => void;
   onClipMove: (clipId: string, newStartTime: number) => void;
+  onClipMoveEnd: (clipId: string, originalStartTime: number) => void;
   onSelectionChange: (selection: Selection | null) => void;
   onPlayheadChange: (position: number) => void;
 }
@@ -21,6 +23,7 @@ export function Timeline({
   zoom,
   onClipSelect,
   onClipMove,
+  onClipMoveEnd,
   onSelectionChange,
   onPlayheadChange,
 }: TimelineProps) {
@@ -84,7 +87,14 @@ export function Timeline({
         const deltaX = e.clientX - dragStartX;
         const deltaTime = pixelToTime(deltaX);
         const newStartTime = Math.max(0, dragClipOriginalStart + deltaTime);
-        onClipMove(dragClipId, newStartTime);
+        
+        // Find clip and calculate non-overlapping position
+        const clip = clips.find(c => c.id === dragClipId);
+        if (clip) {
+          const direction = getDragDirection(dragClipOriginalStart, newStartTime);
+          const adjustedPosition = findNonOverlappingPosition(clip, newStartTime, clips, direction);
+          onClipMove(dragClipId, adjustedPosition);
+        }
       }
       
       if (isDraggingSelection && containerRef.current) {
@@ -97,6 +107,9 @@ export function Timeline({
     };
 
     const handleMouseUp = () => {
+      if (isDraggingClip && dragClipId) {
+        onClipMoveEnd(dragClipId, dragClipOriginalStart);
+      }
       setIsDraggingClip(false);
       setIsDraggingSelection(false);
       setDragClipId(null);
@@ -111,7 +124,7 @@ export function Timeline({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDraggingClip, isDraggingSelection, dragClipId, dragStartX, dragClipOriginalStart, pixelToTime, onClipMove, onSelectionChange]);
+  }, [isDraggingClip, isDraggingSelection, dragClipId, dragStartX, dragClipOriginalStart, pixelToTime, clips, onClipMove, onClipMoveEnd, onSelectionChange]);
 
   const renderTimeRuler = () => {
     const marks = [];
@@ -213,7 +226,7 @@ export function Timeline({
         {clips.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <p className="text-muted-foreground text-sm">
-              Mulai merekam untuk menambahkan klip
+              Tekan R untuk mulai merekam
             </p>
           </div>
         )}
