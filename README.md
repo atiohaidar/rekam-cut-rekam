@@ -4,6 +4,38 @@
 
 **URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
 
+## ✨ Features
+
+This is a powerful **Video Recorder & Editor** web application with the following capabilities:
+
+### Recording
+- 🎥 Record video from webcam/screen
+- 🎤 Record audio from microphone
+- ⏱️ Real-time recording duration display
+- 📹 Multiple device selection (camera & microphone)
+
+### Editing
+- ✂️ **Video Cutting** - Split clips at playhead position using FFmpeg
+- 🎬 Timeline-based editing with drag & drop
+- 🗑️ Delete clips or selections
+- ↩️ Undo/Redo support
+- 🔍 Zoom in/out timeline
+- ▶️ Preview playback
+
+### Export
+- 📦 **Professional MP4 Export** - Export to MP4 format using FFmpeg.wasm
+- 🎞️ Proper video concatenation with multiple clips
+- 💾 Auto-save project to browser storage
+
+### Keyboard Shortcuts
+- `R` - Start/Stop recording
+- `Space` - Play/Pause or Stop recording
+- `Delete/Backspace` - Delete selected clips
+- `Ctrl+Z` - Undo
+- `Ctrl+Y` - Redo
+
+> 📖 For detailed information about FFmpeg features, see [FFMPEG_FEATURES.md](./FFMPEG_FEATURES.md)
+
 ## How can I edit this code?
 
 There are several ways of editing your application.

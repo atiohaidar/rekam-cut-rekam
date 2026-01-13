@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { MediaDevices } from '@/types/editor';
 
 export function useMediaDevices() {
@@ -9,13 +9,14 @@ export function useMediaDevices() {
     selectedAudioDeviceId: null,
   });
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const enumerateDevices = useCallback(async () => {
     try {
       // Request permission first to get device labels
       await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      
+
       const allDevices = await navigator.mediaDevices.enumerateDevices();
       const videoDevices = allDevices.filter(d => d.kind === 'videoinput');
       const audioDevices = allDevices.filter(d => d.kind === 'audioinput');
@@ -48,9 +49,9 @@ export function useMediaDevices() {
     }
 
     try {
-      // Stop existing stream
-      if (stream) {
-        stream.getTracks().forEach(track => track.stop());
+      // Stop existing stream using ref to avoid dependency loop
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
       }
 
       const newStream = await navigator.mediaDevices.getUserMedia({
@@ -66,6 +67,7 @@ export function useMediaDevices() {
         },
       });
 
+      streamRef.current = newStream;
       setStream(newStream);
       setError(null);
       return newStream;
@@ -74,14 +76,15 @@ export function useMediaDevices() {
       console.error('Error getting stream:', err);
       return null;
     }
-  }, [devices.selectedVideoDeviceId, devices.selectedAudioDeviceId, stream]);
+  }, [devices.selectedVideoDeviceId, devices.selectedAudioDeviceId]);
 
   const stopStream = useCallback(() => {
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
       setStream(null);
     }
-  }, [stream]);
+  }, []);
 
   useEffect(() => {
     enumerateDevices();
@@ -93,6 +96,15 @@ export function useMediaDevices() {
       navigator.mediaDevices.removeEventListener('devicechange', enumerateDevices);
     };
   }, [enumerateDevices]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+      }
+    };
+  }, []);
 
   return {
     devices,

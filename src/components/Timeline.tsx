@@ -1,6 +1,7 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { Clip, Selection } from '@/types/editor';
 import { findNonOverlappingPosition, getDragDirection } from '@/utils/timelineUtils';
+import { Waveform } from '@/components/Waveform';
 
 interface TimelineProps {
   clips: Clip[];
@@ -8,6 +9,7 @@ interface TimelineProps {
   selection: Selection | null;
   playheadPosition: number;
   zoom: number;
+  recordingClipId?: string | null;
   onClipSelect: (clipId: string, multi?: boolean) => void;
   onClipMove: (clipId: string, newStartTime: number) => void;
   onClipMoveEnd: (clipId: string, originalStartTime: number) => void;
@@ -21,6 +23,7 @@ export function Timeline({
   selection,
   playheadPosition,
   zoom,
+  recordingClipId,
   onClipSelect,
   onClipMove,
   onClipMoveEnd,
@@ -44,7 +47,7 @@ export function Timeline({
 
   const handleTimelineClick = useCallback((e: React.MouseEvent) => {
     if (isDraggingClip || isDraggingSelection) return;
-    
+
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
 
@@ -56,7 +59,7 @@ export function Timeline({
 
   const handleClipMouseDown = useCallback((e: React.MouseEvent, clip: Clip) => {
     e.stopPropagation();
-    
+
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
 
@@ -69,13 +72,13 @@ export function Timeline({
 
   const handleSelectionStart = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0 || e.target !== containerRef.current) return;
-    
+
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
 
     const x = e.clientX - rect.left + (containerRef.current?.scrollLeft || 0);
     const time = Math.max(0, pixelToTime(x));
-    
+
     setIsDraggingSelection(true);
     setDragStartX(x);
     onSelectionChange({ startTime: time, endTime: time });
@@ -87,7 +90,7 @@ export function Timeline({
         const deltaX = e.clientX - dragStartX;
         const deltaTime = pixelToTime(deltaX);
         const newStartTime = Math.max(0, dragClipOriginalStart + deltaTime);
-        
+
         // Find clip and calculate non-overlapping position
         const clip = clips.find(c => c.id === dragClipId);
         if (clip) {
@@ -96,7 +99,7 @@ export function Timeline({
           onClipMove(dragClipId, adjustedPosition);
         }
       }
-      
+
       if (isDraggingSelection && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left + containerRef.current.scrollLeft;
@@ -129,7 +132,7 @@ export function Timeline({
   const renderTimeRuler = () => {
     const marks = [];
     const interval = zoom >= 50 ? 1 : zoom >= 25 ? 5 : 10;
-    
+
     for (let t = 0; t <= totalDuration; t += interval) {
       const x = timeToPixel(t);
       marks.push(
@@ -153,7 +156,7 @@ export function Timeline({
   return (
     <div className="panel flex flex-col">
       <div className="panel-header">Timeline</div>
-      
+
       <div
         ref={containerRef}
         className="relative flex-1 overflow-x-auto overflow-y-hidden bg-timeline-bg cursor-crosshair"
@@ -162,7 +165,7 @@ export function Timeline({
         style={{ minHeight: 120 }}
       >
         {/* Time ruler */}
-        <div 
+        <div
           className="h-8 border-b border-border relative"
           style={{ width: timeToPixel(totalDuration) }}
         >
@@ -170,39 +173,37 @@ export function Timeline({
         </div>
 
         {/* Track area */}
-        <div 
+        <div
           className="relative h-20 bg-timeline-track/50"
           style={{ width: timeToPixel(totalDuration) }}
         >
           {/* Clips */}
-          {clips.map(clip => (
-            <div
-              key={clip.id}
-              className={`timeline-clip absolute top-2 bottom-2 ${
-                selectedClipIds.includes(clip.id) ? 'selected' : ''
-              }`}
-              style={{
-                left: timeToPixel(clip.startTime),
-                width: timeToPixel(clip.duration),
-              }}
-              onMouseDown={(e) => handleClipMouseDown(e, clip)}
-            >
-              <div className="px-2 py-1 text-xs text-white truncate">
-                {formatTime(clip.duration)}
+          {clips.map(clip => {
+            const isRecording = recordingClipId === clip.id;
+            return (
+              <div
+                key={clip.id}
+                className={`timeline-clip absolute top-2 bottom-2 ${selectedClipIds.includes(clip.id) ? 'selected' : ''
+                  } ${isRecording ? 'animate-pulse ring-2 ring-red-500' : ''
+                  }`}
+                style={{
+                  left: timeToPixel(clip.startTime),
+                  width: timeToPixel(clip.duration),
+                }}
+                onMouseDown={(e) => handleClipMouseDown(e, clip)}
+              >
+                <div className="px-2 py-1 text-xs text-white truncate flex items-center gap-1">
+                  {isRecording && (
+                    <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                  )}
+                  {formatTime(clip.duration)}
+                </div>
+
+                {/* Optimized Waveform */}
+                <Waveform duration={clip.duration} clipId={clip.id} />
               </div>
-              
-              {/* Waveform placeholder */}
-              <div className="absolute bottom-1 left-1 right-1 h-6 flex items-end gap-px">
-                {Array.from({ length: Math.floor(clip.duration * 4) }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="flex-1 bg-white/40 rounded-t-sm"
-                    style={{ height: `${20 + Math.random() * 80}%` }}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
 
           {/* Selection overlay */}
           {selection && selection.endTime > selection.startTime && (
