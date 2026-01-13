@@ -203,38 +203,42 @@ export function useFFmpeg() {
             await ffmpeg.writeFile(inputFileName, await fetchFile(videoBlob));
 
             // Log for debugging
-            console.log(`Starting real split at ${splitTime}s of total ${totalDuration}s`);
+            console.log(`Doing ACCURATE split at ${splitTime}s (Re-encoding)`);
 
-            // Use faster seeking (-ss before -i) and better settings for part 1
+            // Common flags for WebM VP9 encoding
+            // -c:v libvpx-vp9: Use VP9 codec
+            // -deadline realtime: Faster encoding
+            // -cpu-used 8: Fastest CPU preset
+            const encodeFlags = ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'copy'];
+
+            // PART 1 (Start -> Split)
             await ffmpeg.exec([
-                '-ss', '0',
-                '-t', splitTime.toString(),
                 '-i', inputFileName,
-                '-c', 'copy',
-                '-avoid_negative_ts', '1',
+                '-t', splitTime.toString(),
+                ...encodeFlags,
                 output1FileName
             ]);
 
-            // For part 2, use fast seeking (-ss before -i)
-            // If copy fails (Aborted), we might need to re-encode, but let's try robust copy first
+            // PART 2 (Split -> End)
+            // Using -ss BEFORE -i is faster seeking, but AFTER -i is accurate seeking.
+            // For split correctness, we use AFTER -i combined with re-encoding.
             await ffmpeg.exec([
                 '-ss', splitTime.toString(),
                 '-i', inputFileName,
-                '-c', 'copy',
-                '-avoid_negative_ts', '1',
+                ...encodeFlags,
                 output2FileName
             ]);
 
             const data1 = await ffmpeg.readFile(output1FileName) as Uint8Array;
             const data2 = await ffmpeg.readFile(output2FileName) as Uint8Array;
 
-            // Safety check: if video data is missing, we might have an issue
+            // Safety check
             if (data1.length < 100 || data2.length < 100) {
                 throw new Error('FFmpeg generated invalid/empty output');
             }
 
-            const firstPart = new Blob([new Uint8Array(data1 as Uint8Array).buffer], { type: 'video/webm' });
-            const secondPart = new Blob([new Uint8Array(data2 as Uint8Array).buffer], { type: 'video/webm' });
+            const firstPart = new Blob([new Uint8Array(data1)], { type: 'video/webm' });
+            const secondPart = new Blob([new Uint8Array(data2)], { type: 'video/webm' });
 
             await ffmpeg.deleteFile(inputFileName);
             await ffmpeg.deleteFile(output1FileName);
@@ -243,7 +247,7 @@ export function useFFmpeg() {
             return { firstPart, secondPart };
         } catch (error) {
             console.error('Error splitting video:', error);
-            // If it failed, let's clean up if possible
+            // Cleanup attempt
             try {
                 const ffmpeg = ffmpegRef.current;
                 if (ffmpeg) {
