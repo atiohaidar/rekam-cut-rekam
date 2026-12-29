@@ -35,8 +35,8 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
         }
     }
-    private val askGallery = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) model.save(saveName) else model.notice = Notice("Izin penyimpanan dibutuhkan untuk menyimpan ke galeri.")
+    private val askGallery = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (STORAGE.all(::granted)) model.save(saveName) else model.notice = Notice("Izin penyimpanan dibutuhkan untuk menyimpan ke galeri.")
     }
     private val pick = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(model::import) }
 
@@ -77,8 +77,8 @@ class MainActivity : ComponentActivity() {
 
     private fun save(name: String) {
         saveName = name
-        if (Build.VERSION.SDK_INT <= 28 && !granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-            askGallery.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (Build.VERSION.SDK_INT <= 28 && !STORAGE.all(::granted)) {
+            askGallery.launch(STORAGE)
         } else {
             model.save(name)
         }
@@ -108,5 +108,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         val NEEDED = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        val STORAGE = arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 }

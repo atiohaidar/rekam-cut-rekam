@@ -7,7 +7,10 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Hanya Android 8 dan 9: di sana galeri belum bisa ditulis tanpa izin ini. -->
+    <!-- Hanya Android 8 dan 9: di sana folder galeri baru bisa ditulis kalau izin baca dan tulis diberikan. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"

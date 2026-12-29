@@ -1,8 +1,10 @@
 package io.github.atiohaidar.rekamcut
 
+import android.Manifest
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.atiohaidar.rekamcut.media.TakeMuxer
@@ -16,6 +18,13 @@ fun grant(permission: String) {
     val inst = InstrumentationRegistry.getInstrumentation()
     val out = inst.uiAutomation.executeShellCommand("pm grant ${inst.targetContext.packageName} $permission")
     ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
+}
+
+/** Hanya Android 8 dan 9 yang butuh izin untuk menulis ke galeri. */
+fun grantStorage() {
+    if (Build.VERSION.SDK_INT > 28) return
+    grant(Manifest.permission.READ_EXTERNAL_STORAGE)
+    grant(Manifest.permission.WRITE_EXTERNAL_STORAGE)
 }
 
 /**

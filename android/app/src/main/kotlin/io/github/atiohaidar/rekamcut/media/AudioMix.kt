@@ -31,7 +31,7 @@ class AudioMix(private val context: Context, segments: List<Segment>, private va
     private var fed = 0L
     private var inputDone = false
     private var outputDone = false
-    private var delay = 0L
+    private val lag: Int
     private val info = MediaCodec.BufferInfo()
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
     var format: MediaFormat? = null
@@ -43,6 +43,7 @@ class AudioMix(private val context: Context, segments: List<Segment>, private va
             f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             f.setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
             f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+            lag = AacDelay.measure(f)
             codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
         } catch (e: Exception) {
@@ -57,22 +58,19 @@ class AudioMix(private val context: Context, segments: List<Segment>, private va
             if (!inputDone) feed()
             when (val o = codec.dequeueOutputBuffer(info, 5_000)) {
                 MediaCodec.INFO_TRY_AGAIN_LATER -> if (++idle > 2_000) throw IOException("Suara gagal dikodekan")
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    format = codec.outputFormat
-                    // Penunda bawaan pengode AAC. Tanpa ini suara telat puluhan milidetik.
-                    delay = codec.outputFormat.int("encoder-delay") * 1_000_000L / RATE
-                }
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> format = codec.outputFormat
                 else -> if (o >= 0) {
                     idle = 0
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
-                    val time = info.presentationTimeUs - delay
-                    val keep = info.size > 0 && time < total && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
+                    // Dimajukan sebesar jeda pengode. Bingkai pembuka yang jatuh sebelum nol isinya hening.
+                    val time = info.presentationTimeUs - lag * 1_000_000L / RATE
+                    val keep = info.size > 0 && time > -1_000 && time < total && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
                     val packet = if (keep) {
                         val b = codec.getOutputBuffer(o)!!
                         b.position(info.offset).limit(info.offset + info.size)
                         val copy = ByteBuffer.allocateDirect(info.size)
                         copy.put(b).flip()
-                        Packet(time, true, copy)
+                        Packet(maxOf(0, time), true, copy)
                     } else null
                     codec.releaseOutputBuffer(o, false)
                     if (packet != null) return packet
@@ -158,6 +156,8 @@ class AudioMix(private val context: Context, segments: List<Segment>, private va
             while (cursor < end) yield(fade(ShortArray(minOf(end - cursor, RATE.toLong()).toInt() * 2)))
             start += s.length
         }
+        // Mendorong ujung suara keluar dari pengode.
+        if (lag > 0) yield(ShortArray(lag * 2))
     }
 
     private fun frame(t: Long) = Math.round(t * (RATE / 1e6))

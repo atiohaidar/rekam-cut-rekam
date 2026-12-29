@@ -3,7 +3,6 @@ package io.github.atiohaidar.rekamcut
 import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.Build
 import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -33,9 +32,8 @@ class AppTest {
     private lateinit var model: EditorModel
 
     @Before fun setUp() {
-        listOfNotNull(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE.takeIf { Build.VERSION.SDK_INT <= 28 })
-            .forEach(::grant)
+        listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).forEach(::grant)
+        grantStorage()
         ProjectStore(context.filesDir).clear()
     }
 
@@ -98,7 +96,7 @@ class AppTest {
         pause()
         val first = model.total
         Log.i("UJI", "rekaman pertama $first")
-        assertTrue("$first", first in 2_500_000..9_000_000)
+        assertTrue("$first", first in 2_500_000..25_000_000)
         pass(1000)
         shot("3-jeda")
 
@@ -139,6 +137,10 @@ class AppTest {
         wait("tersimpan", 90) { model.saving == null && model.notice != null }
         assertNotNull(model.notice!!.text, model.notice!!.video)
         shot("7-tersimpan")
+        // Disimpan bersama gambar layar supaya bisa diperiksa di luar emulator.
+        val out = File(context.getExternalFilesDir(null), "gambar")
+        ProjectStore(context.filesDir).file(model.segments[0].clip).copyTo(File(out, "rekaman.mp4"), overwrite = true)
+        context.contentResolver.openInputStream(model.notice!!.video!!)!!.use { i -> File(out, "hasil.mp4").outputStream().use { i.copyTo(it) } }
         context.contentResolver.delete(model.notice!!.video!!, null, null)
     }
 

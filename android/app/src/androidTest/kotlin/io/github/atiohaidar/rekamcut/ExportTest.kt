@@ -1,6 +1,5 @@
 package io.github.atiohaidar.rekamcut
 
-import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -40,7 +39,7 @@ class ExportTest {
     private val exporter = Exporter(context) { Uri.fromFile(File(dir, "$it.mp4")) }
 
     @Before fun setUp() {
-        if (Build.VERSION.SDK_INT <= 28) grant(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        grantStorage()
         dir.deleteRecursively()
         dir.mkdirs()
     }
@@ -207,10 +206,14 @@ class ExportTest {
         assertEquals(before, rows())
     }
 
-    private fun checkBeeps(uri: Uri, expected: List<Long>) {
+    /** Klip uji sendiri sudah telat sedikit karena pengode AAC. Yang diperiksa: menyimpan tidak menambah telat. */
+    private fun checkBeeps(uri: Uri, ideal: List<Long>) {
+        val late = beeps(Uri.fromFile(File(dir, "a.mp4")))[0]
+        Log.i("UJI", "klip asli telat ${late / 1000} ms")
+        val expected = ideal.map { it + late }
         val found = beeps(uri)
         Log.i("UJI", "bunyi=$found harapan=$expected selisih=${found.zip(expected) { a, b -> (a - b) / 1000 }} ms")
         assertEquals("bunyi $found", expected.size, found.size)
-        found.zip(expected).forEach { (a, b) -> assertTrue("Suara bergeser: $found, harapan $expected", abs(a - b) < 60_000) }
+        found.zip(expected).forEach { (a, b) -> assertTrue("Suara bergeser: $found, harapan $expected", abs(a - b) < 15_000) }
     }
 }
