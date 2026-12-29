@@ -227,7 +227,7 @@ class ExportTest {
 
     @Test fun formatBerbedaDikodekanUlang() {
         clip("a", 320, 240)
-        clip("b", 240, 320, rotation = if (ignoresTurn) 0 else 90)
+        if (ignoresTurn) clip("b", 480, 360) else clip("b", 240, 320, rotation = 90)
         clip("c", 480, 270)
         val segs = listOf(Segment("a", 0, 2_000_000), Segment("b", 500_000, 2_500_000), Segment("c", 300_000, 1_300_000))
         val r = export(segs)
