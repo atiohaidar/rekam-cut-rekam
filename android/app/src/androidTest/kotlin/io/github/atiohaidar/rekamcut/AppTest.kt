@@ -1,0 +1,218 @@
+package io.github.atiohaidar.rekamcut
+
+import android.Manifest
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.atiohaidar.rekamcut.data.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Alur penuh dengan kamera tiruan emulator. */
+@RunWith(AndroidJUnit4::class)
+class AppTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = inst.targetContext
+    private lateinit var scenario: ActivityScenario<MainActivity>
+    private lateinit var model: EditorModel
+
+    @Before fun setUp() {
+        listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).forEach(::grant)
+        grantStorage()
+        ProjectStore(context.filesDir).clear()
+    }
+
+    @After fun tearDown() {
+        if (::scenario.isInitialized) scenario.close()
+    }
+
+    private fun launch() {
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario.onActivity { model = it.model }
+    }
+
+    private fun wait(what: String, seconds: Int = 30, test: () -> Boolean) {
+        val until = System.currentTimeMillis() + seconds * 1000
+        while (System.currentTimeMillis() < until) {
+            if (test()) return
+            // Di dalam tes, layar hanya digambar ulang kalau diminta. Tanpa ini pratinjau kamera tidak pernah muncul.
+            ui.mainClock.advanceTimeByFrame()
+            Thread.sleep(16)
+        }
+        shot("gagal")
+        fail("Tidak tercapai: $what. mode=${model.mode} sibuk=${model.busy} pesan=${model.notice?.text} total=${model.total} head=${model.head}")
+    }
+
+    private fun pass(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        wait("jeda sebentar") { System.currentTimeMillis() >= until }
+    }
+
+    private fun shot(name: String) {
+        val dir = File(context.getExternalFilesDir(null), "gambar").apply { mkdirs() }
+        ui.waitForIdle()
+        Thread.sleep(500)
+        inst.uiAutomation.takeScreenshot()?.let { b ->
+            File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) }
+        }
+    }
+
+    private fun main(block: () -> Unit) = scenario.onActivity { block() }
+
+    private fun recordFor(ms: Long) {
+        wait("merekam") { model.mode == Mode.Merekam && model.elapsed > 0 }
+        val goal = model.elapsed + ms * 1000
+        wait("rekaman berjalan") { model.elapsed >= goal }
+    }
+
+    private fun pause() {
+        ui.onNodeWithText("Jeda").performClick()
+        wait("jeda") { model.mode == Mode.Jeda && !model.busy }
+    }
+
+    @Test fun rekamJedaLanjutBuangUrungkanSimpan() {
+        launch()
+        wait("kamera") { model.mode == Mode.Siap && model.camera.bound }
+        pass(1500)
+        shot("1-siap")
+        ui.onNodeWithText("Rekam").performClick()
+        recordFor(4000)
+        shot("2-merekam")
+        pause()
+        val first = model.total
+        Log.i("UJI", "rekaman pertama $first")
+        assertTrue("$first", first in 2_500_000..25_000_000)
+        pass(1000)
+        shot("3-jeda")
+
+        // Lanjut dari tengah mengganti yang sesudahnya.
+        main { model.seek(2 * SECOND) }
+        ui.waitForIdle()
+        shot("4-lanjut-dari")
+        ui.onNodeWithText("Lanjut dari 00:02").assertIsDisplayed().performClick()
+        recordFor(3000)
+        pause()
+        assertEquals(2, model.segments.size)
+        assertEquals(2 * SECOND, model.segments[0].length)
+        val joined = model.total
+
+        // Tandai lalu buang.
+        main { model.seek(SECOND) }
+        ui.onNodeWithText("Tandai").performClick()
+        main { model.setMark(Mark(SECOND, 2_500_000), false) }
+        ui.waitForIdle()
+        shot("5-tandai")
+        ui.onNodeWithText("Buang 1,5 dtk").performClick()
+        wait("terbuang") { model.total == joined - 1_500_000 && !model.busy }
+        ui.onNodeWithContentDescription("Urungkan").performClick()
+        wait("diurungkan") { model.total == joined && !model.busy }
+
+        // Putar melintasi sambungan.
+        main { model.seek(1_500_000); model.toggle() }
+        wait("lewat sambungan") { model.head > 2_600_000 }
+        main { model.player.pause() }
+
+        // Tersimpan di berkas, bukan hanya di memori.
+        assertEquals(model.project, ProjectStore(context.filesDir).load())
+
+        ui.onNodeWithText("Simpan").performClick()
+        ui.waitForIdle()
+        shot("6-simpan")
+        main { model.save("Uji kamera") }
+        wait("tersimpan", 90) { model.saving == null && model.notice != null }
+        assertNotNull(model.notice!!.text, model.notice!!.video)
+        shot("7-tersimpan")
+        // Disimpan bersama gambar layar supaya bisa diperiksa di luar emulator.
+        val out = File(context.getExternalFilesDir(null), "gambar")
+        ProjectStore(context.filesDir).file(model.segments[0].clip).copyTo(File(out, "rekaman.mp4"), overwrite = true)
+        context.contentResolver.openInputStream(model.notice!!.video!!)!!.use { i -> File(out, "hasil.mp4").outputStream().use { i.copyTo(it) } }
+        context.contentResolver.delete(model.notice!!.video!!, null, null)
+    }
+
+    @Test fun ditinggalSaatMerekamTetapAman() {
+        launch()
+        wait("kamera") { model.mode == Mode.Siap && model.camera.bound }
+        main { model.record() }
+        recordFor(2000)
+        scenario.moveToState(Lifecycle.State.CREATED)
+        wait("jeda") { model.mode == Mode.Jeda && !model.busy }
+        assertTrue(model.total > 1_000_000)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        // Kamera harus bisa dipakai lagi sesudahnya.
+        main { model.record() }
+        recordFor(1000)
+        main { model.pause() }
+        wait("jeda lagi") { model.mode == Mode.Jeda && !model.busy }
+        assertEquals(2, model.segments.size)
+    }
+
+    @Test fun gantiKameraSaatMerekam() {
+        launch()
+        wait("kamera") { model.mode == Mode.Siap && model.camera.bound }
+        org.junit.Assume.assumeTrue("Emulator ini hanya punya satu kamera", model.camera.canFlip)
+        val front = model.camera.front
+        main { model.record() }
+        recordFor(1500)
+        main { model.flip() }
+        wait("kamera lain") { model.camera.front != front && model.mode == Mode.Merekam }
+        recordFor(1500)
+        main { model.pause() }
+        wait("jeda") { model.mode == Mode.Jeda && !model.busy }
+        assertEquals(2, model.segments.size)
+    }
+
+    @Test fun rekamanTerputusPulihSaatDibukaLagi() {
+        val store = ProjectStore(context.filesDir)
+        TestClips.make(store.file("a"), 320, 240, 90, 3)
+        TestClips.make(store.file("b"), 320, 240, 90, 3, finish = false)
+        store.file("rusak").writeBytes(ByteArray(5000) { 7 })
+        store.file("sampah").writeBytes(ByteArray(10))
+        val a = Clip("a", 0, 3 * SECOND, 0, 3 * SECOND, 1, 1)
+        io.github.atiohaidar.rekamcut.media.finishTake(store.file("a"), store.journal("a"))
+        val one = listOf(Segment("a", 0, 2 * SECOND))
+        store.save(Project(listOf(emptyList(), one), mapOf("a" to a), Pending("b", one), setOf("rusak")))
+        launch()
+        wait("pulih") { model.mode == Mode.Jeda && !model.busy }
+        assertEquals(listOf("a", "b"), model.segments.map { it.clip })
+        assertTrue(model.notice!!.text, model.notice!!.text.contains("belum bisa dibuka"))
+        assertTrue(store.file("rusak").exists())
+        assertFalse(store.file("sampah").exists())
+        assertFalse(store.journal("b").exists())
+    }
+
+    @Test fun imporDisisipkan() {
+        val store = ProjectStore(context.filesDir)
+        TestClips.make(store.file("a"), 320, 240, 0, 3)
+        io.github.atiohaidar.rekamcut.media.finishTake(store.file("a"), store.journal("a"))
+        store.save(Project(listOf(emptyList(), listOf(Segment("a", 0, 3 * SECOND))), mapOf("a" to Clip("a", 0, 3 * SECOND, 0, 3 * SECOND, 1, 1))))
+        val other = File(context.cacheDir, "lain.mp4")
+        TestClips.make(other, 240, 320, 0, 2)
+        io.github.atiohaidar.rekamcut.media.finishTake(other, File(context.cacheDir, "lain.jurnal"))
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.seek(SECOND); model.import(android.net.Uri.fromFile(other)) }
+        wait("impor") { model.segments.size == 3 && !model.busy }
+        assertEquals(5.0, model.total / 1e6, 0.15)
+        shot("8-impor")
+        val broken = File(context.cacheDir, "bukan.mp4").apply { writeText("bukan video") }
+        main { model.import(android.net.Uri.fromFile(broken)) }
+        wait("ditolak") { !model.busy && model.notice != null }
+        assertEquals("Video ini tidak bisa dibuka.", model.notice!!.text)
+        assertEquals(3, model.segments.size)
+    }
+}
