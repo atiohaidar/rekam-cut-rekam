@@ -74,6 +74,8 @@ class Exporter(private val context: Context, private val uriOf: (String) -> Uri)
         val shownHeight get() = if (rotation % 180 == 0) height else width
         fun same(o: Look) = mime == o.mime && width == o.width && height == o.height && rotation == o.rotation &&
             hdr == o.hdr && config == o.config
+
+        override fun toString() = "$mime ${width}x$height putar=$rotation hdr=$hdr " + config.joinToString("") { "%02x".format(it) }
     }
 
     class NotCopyable(message: String) : IOException(message)
@@ -128,7 +130,7 @@ class Exporter(private val context: Context, private val uriOf: (String) -> Uri)
     private suspend fun plan(segments: List<Segment>, looks: Map<String, Look>): List<Piece> {
         val first = looks.getValue(segments[0].clip)
         if (first.mime != MimeTypes.VIDEO_H264 && first.mime != MimeTypes.VIDEO_H265) throw NotCopyable(first.mime)
-        if (looks.values.any { !it.same(first) }) throw NotCopyable("format klip berbeda")
+        looks.values.find { !it.same(first) }?.let { throw NotCopyable("format klip berbeda: $first dan $it") }
         looks.keys.forEach { if (reordered(uriOf(it))) throw NotCopyable("urutan gambar tidak lurus") }
 
         val pieces = mutableListOf<Piece>()
