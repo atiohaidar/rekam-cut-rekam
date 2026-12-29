@@ -1,6 +1,7 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { Clip, Selection } from '@/types/editor';
-import { findNonOverlappingPosition, getDragDirection } from '@/utils/timelineUtils';
+import { findNonOverlappingPosition, getDragDirection, getSnapPosition } from '@/utils/timelineUtils';
+import { Waveform } from '@/components/Waveform';
 
 interface TimelineProps {
   clips: Clip[];
@@ -8,6 +9,7 @@ interface TimelineProps {
   selection: Selection | null;
   playheadPosition: number;
   zoom: number;
+  recordingClipId?: string | null;
   onClipSelect: (clipId: string, multi?: boolean) => void;
   onClipMove: (clipId: string, newStartTime: number) => void;
   onClipMoveEnd: (clipId: string, originalStartTime: number) => void;
@@ -21,6 +23,7 @@ export function Timeline({
   selection,
   playheadPosition,
   zoom,
+  recordingClipId,
   onClipSelect,
   onClipMove,
   onClipMoveEnd,
@@ -33,6 +36,24 @@ export function Timeline({
   const [dragStartX, setDragStartX] = useState(0);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dragClipOriginalStart, setDragClipOriginalStart] = useState(0);
+  const [snapLineX, setSnapLineX] = useState<number | null>(null);
+
+  // Refs for data accessed in event listeners to avoid re-binding
+  const clipsRef = useRef(clips);
+  const playheadRef = useRef(playheadPosition);
+  const zoomRef = useRef(zoom);
+
+  useEffect(() => {
+    clipsRef.current = clips;
+  }, [clips]);
+
+  useEffect(() => {
+    playheadRef.current = playheadPosition;
+  }, [playheadPosition]);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
 
   const totalDuration = Math.max(
     30, // Minimum 30 seconds visible
@@ -40,23 +61,51 @@ export function Timeline({
   );
 
   const timeToPixel = (time: number) => time * zoom;
-  const pixelToTime = (pixel: number) => pixel / zoom;
+  const pixelToTime = useCallback((pixel: number) => pixel / zoom, [zoom]);
+
+  // Auto-scroll logic
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || isDraggingClip || isDraggingSelection) return;
+
+    // Only auto-scroll if we are playing (playhead moving)
+    // We can infer playing if playheadPosition matches a recent update, 
+    // but here we just check if playhead is near the edge.
+    // simpler: If playhead is out of view, scroll to it.
+
+    // Check if playhead is visible
+    const playheadX = playheadPosition * zoom;
+    const scrollLeft = container.scrollLeft;
+    const clientWidth = container.clientWidth;
+
+    // Padding to keep playhead not exactly at the edge
+    const padding = clientWidth * 0.2;
+
+    if (playheadX > scrollLeft + clientWidth - padding) {
+      // Scroll forward
+      container.scrollTo({ left: playheadX - padding, behavior: 'smooth' });
+    } else if (playheadX < scrollLeft) {
+      // Scroll backward (jump back)
+      container.scrollTo({ left: playheadX - padding, behavior: 'smooth' });
+    }
+  }, [playheadPosition, zoom, isDraggingClip, isDraggingSelection]);
+
 
   const handleTimelineClick = useCallback((e: React.MouseEvent) => {
     if (isDraggingClip || isDraggingSelection) return;
-    
+
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
 
     const x = e.clientX - rect.left + (containerRef.current?.scrollLeft || 0);
-    const time = Math.max(0, pixelToTime(x));
+    const time = Math.max(0, x / zoom);
     onPlayheadChange(time);
     onSelectionChange(null);
-  }, [isDraggingClip, isDraggingSelection, pixelToTime, onPlayheadChange, onSelectionChange]);
+  }, [isDraggingClip, isDraggingSelection, zoom, onPlayheadChange, onSelectionChange]);
 
   const handleClipMouseDown = useCallback((e: React.MouseEvent, clip: Clip) => {
     e.stopPropagation();
-    
+
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
 
@@ -69,40 +118,65 @@ export function Timeline({
 
   const handleSelectionStart = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0 || e.target !== containerRef.current) return;
-    
+
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
 
     const x = e.clientX - rect.left + (containerRef.current?.scrollLeft || 0);
-    const time = Math.max(0, pixelToTime(x));
-    
+    const time = Math.max(0, x / zoom);
+
     setIsDraggingSelection(true);
     setDragStartX(x);
     onSelectionChange({ startTime: time, endTime: time });
-  }, [pixelToTime, onSelectionChange]);
+  }, [zoom, onSelectionChange]);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
+      // Access refs for latest values
+      const currentZoom = zoomRef.current;
+      const currentClips = clipsRef.current;
+      const currentPlayhead = playheadRef.current;
+
       if (isDraggingClip && dragClipId) {
         const deltaX = e.clientX - dragStartX;
-        const deltaTime = pixelToTime(deltaX);
-        const newStartTime = Math.max(0, dragClipOriginalStart + deltaTime);
-        
-        // Find clip and calculate non-overlapping position
-        const clip = clips.find(c => c.id === dragClipId);
-        if (clip) {
-          const direction = getDragDirection(dragClipOriginalStart, newStartTime);
-          const adjustedPosition = findNonOverlappingPosition(clip, newStartTime, clips, direction);
-          onClipMove(dragClipId, adjustedPosition);
+        const deltaTime = deltaX / currentZoom;
+        let newStartTime = Math.max(0, dragClipOriginalStart + deltaTime);
+
+        // Apply Snapping
+        const containerRect = containerRef.current?.getBoundingClientRect();
+        if (containerRect) {
+          // Calculate the visual X position of the dragged clip
+          const currentClipX = newStartTime * currentZoom;
+
+          const snapResult = getSnapPosition(
+            currentClipX,
+            currentZoom,
+            currentClips,
+            dragClipId,
+            currentPlayhead
+          );
+
+          if (snapResult.snapped) {
+            newStartTime = snapResult.time;
+            setSnapLineX(snapResult.snapLineX || null);
+          } else {
+            setSnapLineX(null);
+          }
         }
+
+        onClipMove(dragClipId, newStartTime);
       }
-      
+
       if (isDraggingSelection && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left + containerRef.current.scrollLeft;
-        const startTime = pixelToTime(Math.min(dragStartX, x));
-        const endTime = pixelToTime(Math.max(dragStartX, x));
-        onSelectionChange({ startTime: Math.max(0, startTime), endTime });
+        const startX = Math.min(dragStartX, x);
+        const endX = Math.max(dragStartX, x);
+
+        const startTime = Math.max(0, startX / currentZoom);
+        const endTime = endX / currentZoom;
+
+        onSelectionChange({ startTime, endTime });
       }
     };
 
@@ -113,6 +187,7 @@ export function Timeline({
       setIsDraggingClip(false);
       setIsDraggingSelection(false);
       setDragClipId(null);
+      setSnapLineX(null); // Clear snap line
     };
 
     if (isDraggingClip || isDraggingSelection) {
@@ -124,12 +199,12 @@ export function Timeline({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDraggingClip, isDraggingSelection, dragClipId, dragStartX, dragClipOriginalStart, pixelToTime, clips, onClipMove, onClipMoveEnd, onSelectionChange]);
+  }, [isDraggingClip, isDraggingSelection, dragClipId, dragStartX, dragClipOriginalStart, onClipMove, onClipMoveEnd, onSelectionChange]); // Removed changing deps
 
   const renderTimeRuler = () => {
     const marks = [];
     const interval = zoom >= 50 ? 1 : zoom >= 25 ? 5 : 10;
-    
+
     for (let t = 0; t <= totalDuration; t += interval) {
       const x = timeToPixel(t);
       marks.push(
@@ -153,7 +228,7 @@ export function Timeline({
   return (
     <div className="panel flex flex-col">
       <div className="panel-header">Timeline</div>
-      
+
       <div
         ref={containerRef}
         className="relative flex-1 overflow-x-auto overflow-y-hidden bg-timeline-bg cursor-crosshair"
@@ -162,7 +237,7 @@ export function Timeline({
         style={{ minHeight: 120 }}
       >
         {/* Time ruler */}
-        <div 
+        <div
           className="h-8 border-b border-border relative"
           style={{ width: timeToPixel(totalDuration) }}
         >
@@ -170,39 +245,45 @@ export function Timeline({
         </div>
 
         {/* Track area */}
-        <div 
+        <div
           className="relative h-20 bg-timeline-track/50"
           style={{ width: timeToPixel(totalDuration) }}
         >
-          {/* Clips */}
-          {clips.map(clip => (
+          {/* Snap Line Guide */}
+          {snapLineX !== null && (
             <div
-              key={clip.id}
-              className={`timeline-clip absolute top-2 bottom-2 ${
-                selectedClipIds.includes(clip.id) ? 'selected' : ''
-              }`}
-              style={{
-                left: timeToPixel(clip.startTime),
-                width: timeToPixel(clip.duration),
-              }}
-              onMouseDown={(e) => handleClipMouseDown(e, clip)}
-            >
-              <div className="px-2 py-1 text-xs text-white truncate">
-                {formatTime(clip.duration)}
+              className="absolute top-0 bottom-0 w-px bg-yellow-400 z-50 pointer-events-none"
+              style={{ left: snapLineX }}
+            />
+          )}
+
+          {/* Clips */}
+          {clips.map(clip => {
+            const isRecording = recordingClipId === clip.id;
+            return (
+              <div
+                key={clip.id}
+                className={`timeline-clip absolute top-2 bottom-2 ${selectedClipIds.includes(clip.id) ? 'selected' : ''
+                  } ${isRecording ? 'animate-pulse ring-2 ring-red-500' : ''
+                  }`}
+                style={{
+                  left: timeToPixel(clip.startTime),
+                  width: timeToPixel(clip.duration),
+                }}
+                onMouseDown={(e) => handleClipMouseDown(e, clip)}
+              >
+                <div className="px-2 py-1 text-xs text-white truncate flex items-center gap-1">
+                  {isRecording && (
+                    <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                  )}
+                  {formatTime(clip.duration)}
+                </div>
+
+                {/* Optimized Waveform */}
+                <Waveform duration={clip.duration} clipId={clip.id} />
               </div>
-              
-              {/* Waveform placeholder */}
-              <div className="absolute bottom-1 left-1 right-1 h-6 flex items-end gap-px">
-                {Array.from({ length: Math.floor(clip.duration * 4) }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="flex-1 bg-white/40 rounded-t-sm"
-                    style={{ height: `${20 + Math.random() * 80}%` }}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
 
           {/* Selection overlay */}
           {selection && selection.endTime > selection.startTime && (

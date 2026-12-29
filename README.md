@@ -1,73 +1,25 @@
-# Welcome to your Lovable project
+# RekamCut
 
-## Project info
-
-**URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
-
-## How can I edit this code?
-
-There are several ways of editing your application.
-
-**Use Lovable**
-
-Simply visit the [Lovable Project](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and start prompting.
-
-Changes made via Lovable will be committed automatically to this repo.
-
-**Use your preferred IDE**
-
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
-
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
-
-Follow these steps:
+Rekam video, jeda, lalu lanjut dari menit mana pun. Semua berjalan di browser. Rekaman tidak dikirim ke mana-mana.
 
 ```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
-
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
-
-# Step 3: Install the necessary dependencies.
-npm i
-
-# Step 4: Start the development server with auto-reloading and an instant preview.
-npm run dev
+npm install
+npm run dev       # jalankan di komputer
+npm run build     # hasil di dist/
+npm test          # tes logika garis waktu
+npm run check     # periksa tipe
+npm run test:e2e  # uji alur penuh di Edge (jalankan build dulu)
 ```
 
-**Edit a file directly in GitHub**
+Kamera hanya bisa dipakai lewat `localhost` atau HTTPS.
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+## Cara kerja
 
-**Use GitHub Codespaces**
+- `recorder.ts` merekam ke MP4 terpecah. Tiap detik langsung masuk IndexedDB, jadi rekaman selamat walau halaman mati.
+- `timeline.ts` menyimpan potongan sebagai daftar `{clip, in, out}`. Video asli tidak pernah diubah, jadi semua bisa diurungkan.
+- `player.ts` dan `export.ts` membaca klip lewat `media.ts` yang sama, jadi yang diputar sama dengan yang disimpan.
+- Merekam dan menyimpan memakai WebCodecs lewat [Mediabunny](https://mediabunny.dev), tanpa FFmpeg.
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+Pintasan: `R` rekam/jeda, `Spasi` putar, panah geser 0,1 detik (`Shift` 1 detik), `Ctrl+Z` urungkan.
 
-## What technologies are used for this project?
-
-This project is built with:
-
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
-
-## How can I deploy this project?
-
-Simply open [Lovable](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and click on Share -> Publish.
-
-## Can I connect a custom domain to my Lovable project?
-
-Yes, you can!
-
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+Versi lama ada di `lama/`.

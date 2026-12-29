@@ -8,6 +8,7 @@ import {
   ZoomIn,
   ZoomOut,
   XCircle,
+  ChevronsLeft,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,6 +21,7 @@ interface ToolbarProps {
   canUndo: boolean;
   canRedo: boolean;
   canDelete: boolean;
+  canCut: boolean;
   canExport: boolean;
   canDeleteAll: boolean;
   isExporting: boolean;
@@ -29,6 +31,7 @@ interface ToolbarProps {
   onDelete: () => void;
   onDeleteAll: () => void;
   onCut: () => void;
+  onCompact: () => void;
   onExport: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -38,6 +41,7 @@ export function Toolbar({
   canUndo,
   canRedo,
   canDelete,
+  canCut,
   canExport,
   canDeleteAll,
   isExporting,
@@ -47,6 +51,7 @@ export function Toolbar({
   onDelete,
   onDeleteAll,
   onCut,
+  onCompact,
   onExport,
   onZoomIn,
   onZoomOut,
@@ -92,13 +97,28 @@ export function Toolbar({
               variant="ghost"
               size="icon"
               onClick={onCut}
-              disabled={!canDelete}
+              disabled={!canCut}
               className="toolbar-btn"
             >
               <Scissors className="h-4 w-4" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Potong di playhead</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onCompact}
+              disabled={!canDeleteAll}
+              className="toolbar-btn"
+            >
+              <ChevronsLeft className="h-4 w-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Rapatkan ke Awal</TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -174,7 +194,7 @@ export function Toolbar({
         className="bg-primary hover:bg-primary/90 text-primary-foreground"
       >
         <Download className="h-4 w-4 mr-2" />
-        {isExporting ? 'Mengekspor...' : 'Export MP4'}
+        {isExporting ? 'Mengekspor...' : 'Export WebM'}
       </Button>
     </div>
   );
