@@ -152,14 +152,52 @@ class ExportTest {
     }
 
     @Test fun potonganDiTengahTetapTepat() {
-        for (rotation in listOf(0, 90, 270)) {
+        for (rotation in listOf(0, 90, 180, 270)) {
             clip("a", rotation = rotation)
             val segs = listOf(Segment("a", 0, 1_200_000), Segment("a", 2_400_000, 3_900_000))
             val r = export(segs)
             assertEquals("arah $rotation", 2.7, length(r.uri) / 1e6, 0.1)
+            checkOrientation(r, rotation)
             assertMatches(r.uri, segs, 300_000, 1_100_000, 1_300_000, 1_600_000, 2_000_000, 2_500_000)
             checkBeeps(r.uri, listOf(0, 1_000_000, 1_800_000))
         }
+    }
+
+    @Test fun arahTetapSaatDisalin() {
+        for (rotation in listOf(0, 90, 180, 270)) {
+            clip("a", rotation = rotation)
+            val segs = listOf(Segment("a", 0, 1_500_000), Segment("a", 2_000_000, 3_000_000))
+            val r = export(segs)
+            assertEquals(Exporter.Method.COPIED, r.method)
+            checkOrientation(r, rotation)
+            assertMatches(r.uri, segs, 300_000, 2_000_000)
+        }
+    }
+
+    @Test fun arahTetapSaatDikodekanUlang() {
+        clip("b", 480, 270)
+        for (rotation in listOf(0, 90, 180, 270)) {
+            clip("a", rotation = rotation)
+            val segs = listOf(Segment("a", 0, 1_500_000), Segment("b", 0, 1_000_000))
+            val r = export(segs)
+            assertEquals(Exporter.Method.ENCODED, r.method)
+            checkOrientation(r, rotation)
+            assertMatches(r.uri, segs, 300_000, 1_200_000)
+        }
+    }
+
+    /** Dibaca dengan alat bawaan Android, sama seperti galeri. */
+    private fun checkOrientation(result: Exporter.Result, source: Int) = MediaMetadataRetriever().let { r ->
+        r.setDataSource(context, result.uri)
+        fun int(key: Int) = r.extractMetadata(key)!!.toInt()
+        val found = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+        val w = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+        val h = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        r.release()
+        Log.i("UJI", "arah sumber=$source hasil=$found ${w}x$h cara=${result.method}")
+        // Kode ulang boleh memutar gambarnya langsung. Yang penting tampilnya: sumber 320x240 yang diputar jadi tegak.
+        if (result.method != Exporter.Method.ENCODED) assertEquals(source, found)
+        assertEquals("tegak", source % 180 != 0, if (found % 180 == 0) h > w else w > h)
     }
 
     @Test fun banyakPotonganTidakMembuatSuaraHanyut() {

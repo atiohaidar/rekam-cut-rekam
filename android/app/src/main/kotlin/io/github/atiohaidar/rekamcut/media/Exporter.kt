@@ -17,6 +17,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.container.Mp4OrientationData
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.muxer.BufferInfo
@@ -84,7 +85,7 @@ class Exporter(private val context: Context, private val uriOf: (String) -> Uri)
         try {
             val method = write(segments, item, onProgress)
             item.fd.fileDescriptor.sync()
-            verify(item.uri, segments.total())
+            verify(item.uri, segments, method)
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) { Result(item.publish(), method) }
         } catch (e: Throwable) {
@@ -204,6 +205,8 @@ class Exporter(private val context: Context, private val uriOf: (String) -> Uri)
             var image: Packet? = images.next()
             // Berkasnya milik item galeri, jadi muxer tidak boleh menutupnya sendiri.
             val muxer = Mp4Muxer.Builder(KeepOpen(file)).setAttemptStreamableOutputEnabled(false).build()
+            // Mp4Muxer mengabaikan arah di format jalur. Tanpa ini video tegak tersimpan rebah.
+            muxer.addMetadataEntry(Mp4OrientationData(format.int(MediaFormat.KEY_ROTATION)))
             val v = muxer.addTrack(MediaFormatUtil.createFormatFromMediaFormat(format))
             val a = mix.format?.let { muxer.addTrack(MediaFormatUtil.createFormatFromMediaFormat(it)) }
             var shown = 0f
@@ -232,9 +235,15 @@ class Exporter(private val context: Context, private val uriOf: (String) -> Uri)
         writeSampleData(track, p.data, BufferInfo(p.time, p.data.remaining(), if (p.key) C.BUFFER_FLAG_KEY_FRAME else 0))
 
     /** Hasil yang tidak bisa dibaca lagi tidak boleh sampai ke galeri. */
-    private fun verify(uri: Uri, total: Long) = video(uri).use { v ->
+    private fun verify(uri: Uri, segments: List<Segment>, method: Method) = video(uri).use { v ->
+        val total = segments.total()
         val length = v.format.getLong(MediaFormat.KEY_DURATION)
         if (v.done || abs(length - total) > 500_000) throw IOException("Hasil simpan tidak utuh: $length dari $total")
+        val made = look(uri)
+        val wanted = look(uriOf(segments[0].clip))
+        fun upright(l: Look) = l.shownHeight.compareTo(l.shownWidth)
+        // Kode ulang memutar gambarnya sendiri, jadi angkanya boleh berbeda asal tegak atau rebahnya sama.
+        if (upright(made) != upright(wanted) || method != Method.ENCODED && made.rotation != wanted.rotation) throw IOException("Arah hasil berbeda: ${made.rotation} dari ${wanted.rotation}")
     }
 
     private suspend fun encodeEdge(uri: Uri, from: Long, to: Long, look: Look, target: File) {
