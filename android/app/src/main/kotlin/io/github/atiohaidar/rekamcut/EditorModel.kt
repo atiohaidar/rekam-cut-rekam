@@ -353,6 +353,10 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             throw e
         }
         mode = Mode.Merekam
+        viewModelScope.launch {
+            delay(NO_IMAGE_MS)
+            if (finished === done && !stopping && elapsed == 0L) halt("Kamera tidak mengirim gambar. Coba lagi.")
+        }
     }
 
     private fun onEvent(e: VideoRecordEvent, done: CompletableDeferred<VideoRecordEvent.Finalize>) {
@@ -598,5 +602,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "RekamCut"
+        /** Kamera yang wajar mengirim gambar pertama jauh sebelum ini. */
+        const val NO_IMAGE_MS = 8_000L
     }
 }

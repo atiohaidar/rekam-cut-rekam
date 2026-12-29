@@ -52,14 +52,23 @@ class AppTest {
         val until = System.currentTimeMillis() + seconds * 1000
         while (System.currentTimeMillis() < until) {
             if (test()) return
-            Thread.sleep(50)
+            // Di dalam tes, layar hanya digambar ulang kalau diminta. Tanpa ini pratinjau kamera tidak pernah muncul.
+            ui.mainClock.advanceTimeByFrame()
+            Thread.sleep(16)
         }
         shot("gagal")
         fail("Tidak tercapai: $what. mode=${model.mode} sibuk=${model.busy} pesan=${model.notice?.text} total=${model.total} head=${model.head}")
     }
 
+    private fun pass(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        wait("jeda sebentar") { System.currentTimeMillis() >= until }
+    }
+
     private fun shot(name: String) {
         val dir = File(context.getExternalFilesDir(null), "gambar").apply { mkdirs() }
+        ui.waitForIdle()
+        Thread.sleep(500)
         inst.uiAutomation.takeScreenshot()?.let { b ->
             File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) }
         }
@@ -81,7 +90,7 @@ class AppTest {
     @Test fun rekamJedaLanjutBuangUrungkanSimpan() {
         launch()
         wait("kamera") { model.mode == Mode.Siap && model.camera.bound }
-        Thread.sleep(1500)
+        pass(1500)
         shot("1-siap")
         ui.onNodeWithText("Rekam").performClick()
         recordFor(4000)
@@ -90,7 +99,7 @@ class AppTest {
         val first = model.total
         Log.i("UJI", "rekaman pertama $first")
         assertTrue("$first", first in 2_500_000..9_000_000)
-        Thread.sleep(1000)
+        pass(1000)
         shot("3-jeda")
 
         // Lanjut dari tengah mengganti yang sesudahnya.
@@ -129,7 +138,6 @@ class AppTest {
         main { model.save("Uji kamera") }
         wait("tersimpan", 90) { model.saving == null && model.notice != null }
         assertNotNull(model.notice!!.text, model.notice!!.video)
-        Thread.sleep(500)
         shot("7-tersimpan")
         context.contentResolver.delete(model.notice!!.video!!, null, null)
     }

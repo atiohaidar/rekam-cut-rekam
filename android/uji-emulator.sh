@@ -10,6 +10,9 @@ adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+# Aplikasi bawaan emulator sering macet saat baru menyala, dan dialognya menutupi gambar layar.
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
 adb logcat -c
 adb shell am instrument -w -r $app.test/androidx.test.runner.AndroidJUnitRunner > hasil-uji/mentah.txt 2>&1
 adb logcat -d > hasil-uji/logcat.txt
