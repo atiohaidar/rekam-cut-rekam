@@ -6,7 +6,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,7 +35,7 @@ class AppTest {
     @Before fun setUp() {
         listOfNotNull(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
             Manifest.permission.WRITE_EXTERNAL_STORAGE.takeIf { Build.VERSION.SDK_INT <= 28 })
-            .forEach { inst.uiAutomation.grantRuntimePermission(context.packageName, it) }
+            .forEach(::grant)
         ProjectStore(context.filesDir).clear()
     }
 

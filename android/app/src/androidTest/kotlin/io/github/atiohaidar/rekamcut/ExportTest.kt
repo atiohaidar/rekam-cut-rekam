@@ -40,8 +40,7 @@ class ExportTest {
     private val exporter = Exporter(context) { Uri.fromFile(File(dir, "$it.mp4")) }
 
     @Before fun setUp() {
-        if (Build.VERSION.SDK_INT <= 28) InstrumentationRegistry.getInstrumentation().uiAutomation
-            .grantRuntimePermission(context.packageName, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (Build.VERSION.SDK_INT <= 28) grant(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         dir.deleteRecursively()
         dir.mkdirs()
     }

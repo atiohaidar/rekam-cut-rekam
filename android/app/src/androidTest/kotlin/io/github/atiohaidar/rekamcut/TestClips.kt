@@ -3,11 +3,20 @@ package io.github.atiohaidar.rekamcut
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.os.ParcelFileDescriptor
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.atiohaidar.rekamcut.media.TakeMuxer
 import java.io.File
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
+
+/** Lewat shell, karena Android 8 belum punya cara lain. Hasilnya dibaca supaya izinnya pasti sudah berlaku. */
+fun grant(permission: String) {
+    val inst = InstrumentationRegistry.getInstrumentation()
+    val out = inst.uiAutomation.executeShellCommand("pm grant ${inst.targetContext.packageName} $permission")
+    ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
+}
 
 /**
  * Membuat klip uji lewat [TakeMuxer], penulis yang sama dengan perekam kamera.
