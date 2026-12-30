@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,13 +39,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private fun icon(name: String, fill: String = "", line: String = "") =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
@@ -64,6 +70,10 @@ object Icons {
     val play = icon("putar", fill = "M8 5L19 12L8 19Z")
     val pause = icon("jeda", fill = "M7 5H10.5V19H7ZM13.5 5H17V19H13.5Z")
     val sun = icon("terang", line = "M12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8M12 3V4.5M12 19.5V21M3 12H4.5M19.5 12H21M5.6 5.6L6.7 6.7M17.3 17.3L18.4 18.4M18.4 5.6L17.3 6.7M6.7 17.3L5.6 18.4")
+    val back = icon("mundur", line = "M14.5 6L8.5 12L14.5 18")
+    val next = icon("maju", line = "M9.5 6L15.5 12L9.5 18")
+    val zoomIn = icon("perbesar", line = "M10.5 4A6.5 6.5 0 1 0 10.5 17A6.5 6.5 0 1 0 10.5 4M15.3 15.3L20 20M10.5 7.5V13.5M7.5 10.5H13.5")
+    val zoomOut = icon("perkecil", line = "M10.5 4A6.5 6.5 0 1 0 10.5 17A6.5 6.5 0 1 0 10.5 4M15.3 15.3L20 20M7.5 10.5H13.5")
     val close = icon("tutup", line = "M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5")
 }
 
@@ -81,13 +91,13 @@ fun Dot(color: Color, size: Int = 11) = Box(Modifier.size(size.dp).background(co
 @Composable
 fun Btn(
     text: String, modifier: Modifier = Modifier, main: Boolean = false, danger: Boolean = false,
-    enabled: Boolean = true, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+    enabled: Boolean = true, tight: Boolean = false, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit,
 ) {
     val c = colors
     Row(
         modifier.alpha(if (enabled) 1f else .45f).height(48.dp).clip(Corner)
             .background(if (main) c.dark else c.surface).border(1.dp, if (main) c.dark else c.border, Corner)
-            .clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+            .clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = if (tight) 4.dp else 16.dp),
         horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -102,6 +112,41 @@ fun IconBtn(icon: ImageVector, name: String, modifier: Modifier = Modifier, enab
     Box(
         modifier.alpha(if (enabled) 1f else .45f).size(48.dp).clip(Corner).background(c.surface).border(1.dp, c.border, Corner)
             .clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = name },
+        contentAlignment = Alignment.Center,
+    ) { Glyph(icon, c.text) }
+}
+
+/** Menggeser sedikit demi sedikit. Ditahan berarti terus, makin lama makin cepat. */
+@Composable
+fun NudgeBtn(icon: ImageVector, name: String, onStep: (step: Int, holding: Boolean) -> Unit, onDone: () -> Unit) {
+    val c = colors
+    val step = rememberUpdatedState(onStep)
+    val done = rememberUpdatedState(onDone)
+    Box(
+        Modifier.size(48.dp).clip(Corner).background(c.surface).border(1.dp, c.border, Corner)
+            .semantics {
+                contentDescription = name
+                role = Role.Button
+                onClick { step.value(1, false); done.value(); true }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    coroutineScope {
+                        val run = launch {
+                            step.value(1, true)
+                            delay(450)
+                            var n = 0
+                            while (true) {
+                                step.value(if (n++ < 15) 1 else 5, true)
+                                delay(90)
+                            }
+                        }
+                        tryAwaitRelease()
+                        run.cancel()
+                    }
+                    done.value()
+                })
+            },
         contentAlignment = Alignment.Center,
     ) { Glyph(icon, c.text) }
 }

@@ -5,9 +5,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
@@ -105,7 +106,7 @@ class AppTest {
         main { model.seek(2 * SECOND) }
         ui.waitForIdle()
         shot("4-lanjut-dari")
-        ui.onNodeWithText("Lanjut dari 00:02").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Rekam ulang dari 00:02").assertIsDisplayed().performClick()
         recordFor(3000)
         pause()
         assertEquals(2, model.segments.size)
@@ -114,13 +115,13 @@ class AppTest {
 
         // Tandai lalu buang.
         main { model.seek(SECOND) }
-        ui.onNodeWithText("Tandai").performClick()
+        ui.onNodeWithText("Pilih bagian").performClick()
         main { model.setMark(Mark(SECOND, 2_500_000), false) }
         ui.waitForIdle()
         shot("5-tandai")
         ui.onNodeWithText("Buang 1,5 dtk").performClick()
         wait("terbuang") { model.total == joined - 1_500_000 && !model.busy }
-        ui.onNodeWithContentDescription("Urungkan").performClick()
+        ui.onAllNodesWithText("Urungkan").onLast().performClick()
         wait("diurungkan") { model.total == joined && !model.busy }
 
         // Putar melintasi sambungan.
@@ -153,10 +154,11 @@ class AppTest {
         store.save(Project(listOf(emptyList(), old), mapOf("a" to Clip("a", 0, 4 * SECOND, 0, 4 * SECOND, 1, 1))))
         launch()
         wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
-        ui.onNodeWithText("Sisipkan").assertIsNotEnabled()
         main { model.seek(SECOND) }
         shot("9-sisipkan")
         ui.onNodeWithText("Sisipkan").performClick()
+        shot("9b-pilihan")
+        ui.onNodeWithText("Rekam sekarang").performClick()
         recordFor(1500)
         assertEquals(3 * SECOND, model.behind)
         shot("10-menyisipkan")
@@ -176,7 +178,7 @@ class AppTest {
         assertEquals(model.total - 3 * SECOND, model.head)
         shot("11-tersisip")
         repeat(now.size - 2) {
-            ui.onNodeWithContentDescription("Urungkan").performClick()
+            ui.onAllNodesWithText("Urungkan").onLast().performClick()
             wait("diurungkan") { !model.busy && model.segments.size == now.size - 1 - it || model.segments == old }
         }
         wait("kembali utuh") { !model.busy && model.segments == old }
@@ -231,6 +233,49 @@ class AppTest {
         assertTrue(store.file("rusak").exists())
         assertFalse(store.file("sampah").exists())
         assertFalse(store.journal("b").exists())
+    }
+
+    @Test fun bagianDigantiDariGaleriLaluRekaman() {
+        val store = ProjectStore(context.filesDir)
+        TestClips.make(store.file("a"), 320, 240, 90, 20)
+        io.github.atiohaidar.rekamcut.media.finishTake(store.file("a"), store.journal("a"))
+        val old = listOf(Segment("a", 0, 20 * SECOND))
+        store.save(Project(listOf(emptyList(), old), mapOf("a" to Clip("a", 0, 20 * SECOND, 0, 20 * SECOND, 1, 1))))
+        val other = File(context.cacheDir, "lain.mp4")
+        TestClips.make(other, 240, 320, 0, 2)
+        io.github.atiohaidar.rekamcut.media.finishTake(other, File(context.cacheDir, "lain.jurnal"))
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.seek(5 * SECOND) }
+        shot("12-jeda-panjang")
+        ui.onNodeWithText("Pilih bagian").performClick()
+        pass(600)
+        assertEquals(Mark(5 * SECOND, 8 * SECOND), model.mark)
+        // Geser halus menggerakkan batas yang aktif saja.
+        ui.onNodeWithContentDescription("Maju sedikit").performClick()
+        wait("geser") { model.mark == Mark(5_100_000, 8 * SECOND) }
+        shot("13-pilih-bagian")
+        ui.onNodeWithText("Ganti").performClick()
+        shot("14-ganti")
+        ui.onNodeWithText("Ambil dari galeri").assertExists()
+        main { model.import(android.net.Uri.fromFile(other)) }
+        wait("diganti") { model.segments.size == 3 && !model.busy }
+        assertEquals(Segment("a", 0, 5_100_000), model.segments.first())
+        assertEquals(Segment("a", 8 * SECOND, 20 * SECOND), model.segments.last())
+        assertTrue(model.notice!!.undo)
+        main { model.undo() }
+        wait("kembali") { model.segments == old && !model.busy }
+
+        main { model.seek(5 * SECOND); model.startMark(); model.recordInto() }
+        recordFor(1500)
+        assertEquals("Mengganti 00:05–00:08", model.filling)
+        shot("15-mengganti")
+        main { model.pause() }
+        wait("jeda") { model.mode == Mode.Jeda && !model.busy }
+        assertEquals(Segment("a", 0, 5 * SECOND), model.segments.first())
+        assertEquals(Segment("a", 8 * SECOND, 20 * SECOND), model.segments.last())
+        assertTrue(model.head < model.total - 11 * SECOND)
+        shot("16-diganti")
     }
 
     @Test fun imporDisisipkan() {

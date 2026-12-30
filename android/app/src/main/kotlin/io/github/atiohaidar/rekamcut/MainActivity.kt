@@ -2,6 +2,7 @@ package io.github.atiohaidar.rekamcut
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -53,7 +54,7 @@ class MainActivity : ComponentActivity() {
             MainScreen(
                 model, allowed, onAllow = { askCamera.launch(NEEDED) },
                 onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onOpen = ::open, onSave = ::save,
+                onOpen = ::open, onShare = ::share, onSave = ::save,
             )
         }
     }
@@ -90,6 +91,12 @@ class MainActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             model.notice = Notice("Tidak ada aplikasi untuk membuka video.")
         }
+    }
+
+    private fun share(uri: Uri) {
+        val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri("", uri)
+        startActivity(Intent.createChooser(send, null))
     }
 
     /** Tombol volume jadi tombol rekam, seperti di aplikasi kamera bawaan. */

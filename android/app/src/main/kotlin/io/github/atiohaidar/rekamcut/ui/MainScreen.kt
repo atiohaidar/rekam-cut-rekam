@@ -1,6 +1,7 @@
 package io.github.atiohaidar.rekamcut.ui
 
 import android.net.Uri
+import android.os.SystemClock
 import android.view.TextureView
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.viewfinder.core.FocusState
@@ -59,55 +60,70 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.atiohaidar.rekamcut.EditorModel
 import io.github.atiohaidar.rekamcut.Mode
+import io.github.atiohaidar.rekamcut.data.Mark
 import io.github.atiohaidar.rekamcut.data.SECOND
 import io.github.atiohaidar.rekamcut.data.clock
+import io.github.atiohaidar.rekamcut.seconds
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-private enum class Sheet { Simpan, Baru, Kualitas }
+private enum class Sheet { Simpan, Baru, Kualitas, Isi }
+
+/**
+ * Menahan ketukan sesaat setelah susunan tombol berganti, supaya ketuk ganda tidak kena tombol
+ * lain yang baru muncul di tempat yang sama.
+ */
+@Composable
+private fun rememberCalm(vararg keys: Any?): (() -> Unit) -> (() -> Unit) {
+    val since = remember(*keys) { SystemClock.uptimeMillis() }
+    return { work -> { if (SystemClock.uptimeMillis() - since > 350) work() } }
+}
 
 @Composable
 fun MainScreen(
     m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImport: () -> Unit,
-    onOpen: (Uri) -> Unit, onSave: (String) -> Unit,
+    onOpen: (Uri) -> Unit, onShare: (Uri) -> Unit, onSave: (String) -> Unit,
 ) {
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
+    val zoom = remember { StripView() }
     LaunchedEffect(m.saving != null) { if (m.saving == null && sheet == Sheet.Simpan) sheet = null }
 
     RekamCutTheme(night = m.mode == Mode.Merekam) {
         val c = colors
         Column(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding().padding(horizontal = 16.dp)) {
-            if (m.mode != Mode.Merekam) Header(m, allowed, onImport) { sheet = it } else Box(Modifier.height(12.dp))
+            if (m.mode != Mode.Merekam) Header(m, allowed) { sheet = it } else Box(Modifier.height(12.dp))
             m.notice?.let { n ->
+                val calm = n.video != null || n.undo
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(Corner)
-                        .background(if (n.video == null) c.recBg else c.surface).border(1.dp, if (n.video == null) c.recBg else c.border, Corner)
+                        .background(if (calm) c.surface else c.recBg).border(1.dp, if (calm) c.border else c.recBg, Corner)
                         .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Label(n.text, Type.body, if (n.video == null) c.recInk else c.text, Modifier.weight(1f).padding(vertical = 10.dp))
+                    Label(n.text, Type.body, if (calm) c.text else c.recInk, Modifier.weight(1f).padding(vertical = 10.dp))
                     n.video?.let { uri ->
-                        Box(Modifier.height(48.dp).clickable(role = Role.Button) { onOpen(uri) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                            Label("Buka", Type.button, c.text)
-                        }
+                        TextBtn("Buka") { onOpen(uri) }
+                        TextBtn("Bagikan") { onShare(uri) }
                     }
+                    if (n.undo) TextBtn("Urungkan", m::undo)
                     Box(
                         Modifier.size(48.dp).clickable(role = Role.Button) { m.notice = null }.semantics { contentDescription = "Tutup pesan" },
                         contentAlignment = Alignment.Center,
-                    ) { Glyph(Icons.close, if (n.video == null) c.recInk else c.text) }
+                    ) { Glyph(Icons.close, if (calm) c.text else c.recInk) }
                 }
             }
             Stage(m, allowed, Modifier.weight(1f).fillMaxWidth())
             when (m.mode) {
                 Mode.Merekam -> RecordBar(m)
-                Mode.Jeda -> Box(Modifier.padding(top = 10.dp)) {
-                    Strip(m.segments, m.peaks, m.head, m.mark, m::seek, m::setMark)
+                Mode.Jeda -> {
+                    TimeBar(m, zoom)
+                    Strip(m.segments, m.peaks, m.head, m.mark, m::seek, m::setMark, zoom)
+                    EditBar(m) { sheet = Sheet.Isi }
                 }
                 else -> Unit
             }
-            if (m.mode == Mode.Jeda && m.mark == null) EditBar(m, allowed, onAllow)
-            Footer(m, allowed, onAllow, onImport)
+            Footer(m, allowed, onAllow, onImport, sheet)
         }
 
         when (sheet) {
@@ -130,6 +146,13 @@ fun MainScreen(
                     }
                 }
             }
+            Sheet.Isi -> FillSheet(m, { sheet = null }, {
+                sheet = null
+                if (allowed) m.recordInto() else onAllow()
+            }) {
+                sheet = null
+                onImport()
+            }
             Sheet.Kualitas -> QualitySheet(m) { sheet = null }
             null -> Unit
         }
@@ -143,22 +166,24 @@ fun MainScreen(
 }
 
 @Composable
-private fun Header(m: EditorModel, allowed: Boolean, onImport: () -> Unit, open: (Sheet) -> Unit) {
+private fun Header(m: EditorModel, allowed: Boolean, open: (Sheet) -> Unit) {
     val c = colors
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f)) {
-            Label("RekamCut", Type.logo, c.text, lines = 1)
+        val paused = m.mode == Mode.Jeda
+        // Baru dan Simpan sengaja berjauhan, karena yang satu menghapus.
+        if (paused) Btn("Baru", enabled = !m.busy) { open(Sheet.Baru) }
+        Column(Modifier.weight(1f), horizontalAlignment = if (paused) Alignment.CenterHorizontally else Alignment.Start) {
+            if (paused) Label("Total ${clock(m.total)}", Type.mono, c.text, lines = 1)
+            else Label("RekamCut", Type.logo, c.text, lines = 1)
             m.minutesLeft?.takeIf { m.mode != Mode.Memuat }?.let { n ->
                 val low = n < 10
                 Label(
-                    "Cukup ±$n menit", Type.small, if (low) c.warnInk else c.muted,
+                    "Sisa ±$n menit", Type.small, if (low) c.warnInk else c.muted,
                     if (low) Modifier.background(c.warnBg, Corner).padding(horizontal = 6.dp, vertical = 1.dp) else Modifier, lines = 1,
                 )
             }
         }
-        if (m.mode == Mode.Jeda) {
-            IconBtn(Icons.import, "Tambah video dari galeri", enabled = !m.busy && m.mark == null, onClick = onImport)
-            Btn("Baru", enabled = !m.busy) { open(Sheet.Baru) }
+        if (paused) {
             Btn("Simpan", enabled = !m.busy && m.mark == null) {
                 m.player.pause()
                 open(Sheet.Simpan)
@@ -239,12 +264,18 @@ private fun BoxScope.CameraLayer(m: EditorModel) {
                 Dot(c.rec, 9)
                 Label(clock(m.base + m.elapsed), Type.mono, c.recInk, Modifier.semantics { contentDescription = "Merekam" })
             }
+            m.filling?.let {
+                Label(
+                    it, Type.label, Color(0xFFF4F4F0),
+                    Modifier.padding(start = 12.dp, top = 52.dp).background(Color(0xA61C1D1B), Corner).padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
             val left = m.minutesLeft
             val warn = if (m.quiet) "Mic tidak terdengar" else if (left != null && left < 5) "Ruang tinggal ±$left menit" else null
             if (warn != null) {
                 Label(
                     warn, Type.label, c.warnInk,
-                    Modifier.padding(start = 12.dp, top = 54.dp).background(c.warnBg, Corner).padding(horizontal = 12.dp, vertical = 5.dp)
+                    Modifier.padding(start = 12.dp, top = if (m.filling == null) 52.dp else 92.dp).background(c.warnBg, Corner).padding(horizontal = 12.dp, vertical = 5.dp)
                         .semantics { liveRegion = LiveRegionMode.Assertive },
                 )
             }
@@ -319,21 +350,88 @@ private fun RecordBar(m: EditorModel) {
     }
 }
 
-/** Selalu tampil selama jeda, supaya garis waktu tidak bergeser saat digeser jari. */
 @Composable
-private fun EditBar(m: EditorModel, allowed: Boolean, onAllow: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Btn(
-            "Sisipkan", Modifier.weight(1f), enabled = !m.busy && !m.atEnd, leading = { Dot(colors.recDot) },
-            onClick = { if (allowed) m.record(insert = true) else onAllow() },
-        )
-        Btn("Tandai", Modifier.weight(1f), enabled = !m.busy, onClick = m::startMark)
+private fun TextBtn(text: String, onClick: () -> Unit) =
+    Box(Modifier.height(48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Label(text, Type.button, colors.text, lines = 1)
+    }
+
+/** Posisi sekarang, di atas garis waktu supaya tidak tertutup jari, dengan tombol geser halus. */
+@Composable
+private fun TimeBar(m: EditorModel, zoom: StripView) {
+    val c = colors
+    val mark = m.mark
+    val end = zoom.knob == Knob.B
+    fun nudge(tenths: Int, holding: Boolean) {
+        val d = tenths * 100_000L
+        val now = m.mark
+        val at = if (now == null) m.head else if (zoom.knob == Knob.B) now.b else now.a
+        // Menggeser halus baru berguna kalau garis waktunya dekat.
+        if (zoom.span == 0L) zoom.near(at, m.total)
+        when {
+            now == null -> m.seek(m.head + d, holding)
+            zoom.knob == Knob.B -> m.setMark(Mark(now.a, (now.b + d).coerceIn(now.a + 100_000, m.total)), holding)
+            else -> m.setMark(Mark((now.a + d).coerceIn(0, now.b - 100_000), now.b), holding)
+        }
+    }
+    fun done() {
+        val now = m.mark
+        if (now == null) m.seek(m.head, false) else m.setMark(now, false)
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NudgeBtn(Icons.back, "Mundur sedikit", { n, h -> nudge(-n, h) }, ::done)
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (mark == null) Label(clock(m.head, true), Type.mono, c.text, lines = 1)
+            else {
+                Label("${clock(mark.a, true)} – ${clock(mark.b, true)}", Type.mono, c.text, lines = 1)
+                Label(if (end) "Geser akhir" else "Geser awal", Type.label, c.danger, lines = 1)
+            }
+        }
+        NudgeBtn(Icons.next, "Maju sedikit", ::nudge, ::done)
+        if (m.total > StripView.NEAR) {
+            val near = zoom.span != 0L
+            IconBtn(if (near) Icons.zoomOut else Icons.zoomIn, if (near) "Lihat semua" else "Perbesar garis waktu") {
+                if (near) zoom.span = 0 else zoom.near(if (mark == null) m.head else if (end) mark.b else mark.a, m.total)
+            }
+        }
+    }
+}
+
+/** Tingginya sama saat memilih bagian, supaya garis waktu tidak berpindah. */
+@Composable
+private fun EditBar(m: EditorModel, onFill: () -> Unit) {
+    val calm = rememberCalm(m.mode, m.mark == null)
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val each = Modifier.weight(1f)
+        if (m.mark == null) {
+            Btn("Urungkan", each, enabled = !m.busy && m.canUndo, tight = true, onClick = calm(m::undo))
+            Btn("Sisipkan", each, enabled = !m.busy, tight = true, onClick = calm(onFill))
+            Btn("Pilih bagian", each, enabled = !m.busy, tight = true, onClick = calm(m::startMark))
+        } else {
+            Btn("Batal", each, onClick = calm(m::cancelMark))
+            Btn("Ganti", each, enabled = !m.busy, onClick = calm(onFill))
+        }
+    }
+}
+
+/** Mengisi titik atau bagian terpilih, dengan rekaman baru atau video dari galeri. */
+@Composable
+private fun FillSheet(m: EditorModel, onClose: () -> Unit, onRecord: () -> Unit, onGallery: () -> Unit) {
+    val c = colors
+    val mark = m.mark
+    val title = if (mark != null) "Ganti bagian ini" else if (m.atEnd) "Tambah di akhir" else "Sisipkan di ${clock(m.head)}"
+    Sheet(title, onClose) {
+        Label(if (mark != null) "${clock(mark.a, true)} – ${clock(mark.b, true)} diganti. Bagian lain aman." else "Tidak ada yang dibuang.", Type.body, c.body)
+        Btn("Rekam sekarang", Modifier.fillMaxWidth(), main = true, leading = { Dot(c.recDot) }, onClick = onRecord)
+        Btn("Ambil dari galeri", Modifier.fillMaxWidth(), onClick = onGallery)
+        Btn("Batal", Modifier.fillMaxWidth(), onClick = onClose)
     }
 }
 
 @Composable
-private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImport: () -> Unit) {
+private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImport: () -> Unit, sheet: Any?) {
     val c = colors
+    val calm = rememberCalm(m.mode, m.mark == null, sheet)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 88.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -342,23 +440,20 @@ private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImpo
         when {
             m.mode == Mode.Memuat -> Unit
             m.mode == Mode.Merekam -> {
-                Btn(if (m.busy) "Menyiapkan…" else "Jeda", Modifier.weight(1f), main = true, enabled = !m.busy, leading = { Glyph(Icons.pause, c.onDark) }, onClick = m::pause)
+                Btn(if (m.busy) "Menyiapkan…" else "Jeda", Modifier.weight(1f), main = true, enabled = !m.busy, leading = { Glyph(Icons.pause, c.onDark) }, onClick = calm(m::pause))
                 if (m.camera.canFlip) IconBtn(Icons.flip, "Ganti kamera", enabled = !m.busy, onClick = m::flip)
             }
             m.mode == Mode.Jeda && mark != null -> {
-                Btn("Batal", onClick = m::cancelMark)
-                val tenths = (mark.b - mark.a) / 100_000
-                Btn("Buang ${tenths / 10},${tenths % 10} dtk", Modifier.weight(1f), main = true, enabled = !m.busy, onClick = m::cut)
+                Btn("Buang ${seconds(mark.b - mark.a)}", Modifier.weight(1f), danger = true, enabled = !m.busy, onClick = calm(m::cut))
             }
             m.mode == Mode.Jeda -> {
-                IconBtn(Icons.undo, "Urungkan", enabled = !m.busy && m.canUndo, onClick = m::undo)
                 Btn(
-                    "Lanjut" + if (m.atEnd) "" else " dari ${clock(m.head)}", Modifier.weight(1f), main = true, enabled = !m.busy,
-                    leading = { Dot(c.recDot) }, onClick = { if (allowed) m.record() else onAllow() },
+                    if (m.atEnd) "Lanjut" else "Rekam ulang dari ${clock(m.head)}", Modifier.weight(1f), main = true, enabled = !m.busy,
+                    leading = { Dot(c.recDot) }, onClick = calm { if (allowed) m.record() else onAllow() },
                 )
             }
             else -> {
-                IconBtn(Icons.import, "Tambah video dari galeri", enabled = !m.busy, onClick = onImport)
+                Btn("Galeri", enabled = !m.busy, onClick = onImport)
                 if (!allowed) Btn("Izinkan kamera", Modifier.weight(1f), main = true, onClick = onAllow)
                 else if (m.camera.bound) Btn("Rekam", Modifier.weight(1f), main = true, enabled = !m.busy, leading = { Dot(c.recDot) }, onClick = { m.record() })
                 else Btn("Nyalakan kamera", Modifier.weight(1f), main = true, enabled = !m.busy, onClick = m::wakeCamera)
@@ -403,7 +498,7 @@ private fun SaveSheet(m: EditorModel, name: String, onName: (String) -> Unit, on
             Label("${(saving * 100).toInt()}%", Type.mono, c.body)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Label("Nama", Type.label, c.text)
+                Label("Nama (boleh kosong)", Type.label, c.text)
                 BasicTextField(
                     name, { onName(it.take(80)) }, Modifier.fillMaxWidth().semantics { contentDescription = "Nama" }, singleLine = true,
                     textStyle = Type.body.copy(color = c.text), cursorBrush = SolidColor(c.text),
@@ -415,7 +510,7 @@ private fun SaveSheet(m: EditorModel, name: String, onName: (String) -> Unit, on
                     },
                 )
             }
-            Label(clock(m.total), Type.mono, c.body)
+            Label("Seluruh video, ${clock(m.total)}, masuk ke galeri.", Type.body, c.body)
         }
         Actions {
             Btn("Batal", Modifier.weight(1f), onClick = onClose)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +50,24 @@ import io.github.atiohaidar.rekamcut.media.PEAK_RATE
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-private enum class Knob { Head, A, B }
+enum class Knob { Head, A, B }
+
+/** Bagian garis waktu yang terlihat, dan batas mana yang terakhir dipegang. */
+class StripView {
+    var span by mutableLongStateOf(0L) // 0 = semua terlihat
+    var from by mutableLongStateOf(0L)
+    var knob by mutableStateOf(Knob.A)
+
+    fun near(t: Long, all: Long) {
+        if (all <= NEAR) return
+        span = NEAR
+        from = (t - NEAR / 2).coerceIn(0, all - NEAR)
+    }
+
+    companion object {
+        const val NEAR = 15 * SECOND
+    }
+}
 
 /**
  * Garis waktu dengan gelombang suara. Satu jari menggeser posisi atau batas bagian,
@@ -59,21 +77,19 @@ private enum class Knob { Head, A, B }
 @Composable
 fun Strip(
     segments: List<Segment>, peaks: Map<String, ByteArray>, head: Long, mark: Mark?,
-    onHead: (Long, Boolean) -> Unit, onMark: (Mark, Boolean) -> Unit,
+    onHead: (Long, Boolean) -> Unit, onMark: (Mark, Boolean) -> Unit, zoom: StripView,
 ) {
     val c = colors
     val all = remember(segments) { segments.total() }.coerceAtLeast(1)
-    var span by remember { mutableLongStateOf(0L) } // 0 = semua terlihat
-    var from by remember { mutableLongStateOf(0L) }
+    var span by zoom::span
+    var from by zoom::from
     var dragging by remember { mutableStateOf(false) }
     val shown = if (span in 1 until all) span else all
     val start = if (shown == all) 0 else from.coerceIn(0, all - shown)
 
     LaunchedEffect(mark != null) {
-        if (mark != null && all > 40 * SECOND) {
-            if (shown > 30 * SECOND) span = 20 * SECOND
-            from = ((mark.a + mark.b) / 2 - 10 * SECOND).coerceIn(0, all - 20 * SECOND)
-        }
+        zoom.knob = Knob.A
+        if (mark != null) zoom.near((mark.a + mark.b) / 2, all)
     }
     LaunchedEffect(all) { if (span >= all) span = 0 }
 
@@ -102,10 +118,10 @@ fun Strip(
     }
 
     val measurer = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxWidth().height(112.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(84.dp).systemGestureExclusion()) {
         val width = maxWidth
         Canvas(
-            Modifier.fillMaxWidth().height(112.dp).pointerInput(Unit) {
+            Modifier.fillMaxWidth().height(84.dp).pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -113,6 +129,7 @@ fun Strip(
                     val t = time(down.position.x)
                     val m = now.second
                     val knob = if (m == null) Knob.Head else if (abs(t - m.a) < abs(t - m.b)) Knob.A else Knob.B
+                    if (m != null) zoom.knob = knob
                     // Batas bagian digeser relatif supaya tidak tertutup jari; posisi biasa langsung meloncat.
                     val grab = when (knob) { Knob.A -> m!!.a - t; Knob.B -> m!!.b - t; else -> 0L }
                     val near = abs(grab) < view.second / 6
@@ -158,7 +175,7 @@ fun Strip(
                 }
             },
         ) {
-            val top = 40.dp.toPx()
+            val top = 8.dp.toPx()
             val high = 64.dp.toPx()
             val r = CornerRadius(8.dp.toPx())
             fun x(t: Long) = (t - start).toFloat() / shown * size.width
@@ -189,30 +206,20 @@ fun Strip(
             }
             drawRoundRect(c.border, Offset(0f, top), Size(size.width, high), r, Stroke(1.dp.toPx()))
 
-            fun line(t: Long, grip: Boolean) {
+            fun line(t: Long, grip: Boolean, held: Boolean = false) {
+                val ink = if (held) c.danger else c.text
                 val at = x(t)
                 if (at < -4 || at > size.width + 4) return
                 val px1 = at.coerceIn(1.5.dp.toPx(), size.width - 1.5.dp.toPx())
-                drawRoundRect(c.text, Offset(px1 - 1.5.dp.toPx(), top - 8.dp.toPx()), Size(3.dp.toPx(), 80.dp.toPx()), CornerRadius(2.dp.toPx()))
-                if (grip) drawRoundRect(c.text, Offset(px1 - 6.5.dp.toPx(), top + 22.dp.toPx()), Size(13.dp.toPx(), 20.dp.toPx()), CornerRadius(5.dp.toPx()))
-            }
-            fun flag(t: Long, text: String) {
-                val at = x(t)
-                if (at < 0 || at > size.width) return
-                val laid = measurer.measure(text, Type.mono.copy(color = c.bg))
-                val w = laid.size.width + 18.dp.toPx()
-                val h = laid.size.height + 8.dp.toPx()
-                val left = (at - w / 2).coerceIn(0f, size.width - w)
-                drawRoundRect(c.text, Offset(left, 0f), Size(w, h), CornerRadius(8.dp.toPx()))
-                drawText(laid, topLeft = Offset(left + 9.dp.toPx(), 4.dp.toPx()))
+                drawRoundRect(ink, Offset(px1 - 1.5.dp.toPx(), top - 8.dp.toPx()), Size(3.dp.toPx(), 80.dp.toPx()), CornerRadius(2.dp.toPx()))
+                if (grip) drawRoundRect(ink, Offset(px1 - 8.dp.toPx(), top + 18.dp.toPx()), Size(16.dp.toPx(), 28.dp.toPx()), CornerRadius(5.dp.toPx()))
             }
             if (mark != null) {
-                line(mark.a, true)
-                line(mark.b, true)
-                flag(head, clock(head, true))
+                line(mark.a, true, zoom.knob == Knob.A)
+                line(mark.b, true, zoom.knob == Knob.B)
             } else {
-                if (all - head > 50_000 && size.width - x(head) > 160.dp.toPx()) {
-                    val laid = measurer.measure("Diganti kalau Lanjut", Type.label.copy(color = c.text))
+                if (all - head > 50_000 && size.width - x(head) > 200.dp.toPx()) {
+                    val laid = measurer.measure("Diganti kalau rekam ulang", Type.label.copy(color = c.text))
                     val w = laid.size.width + 16.dp.toPx()
                     val left = (maxOf(0f, x(head)) + size.width - w) / 2
                     val y = top + (high - laid.size.height) / 2
@@ -220,7 +227,6 @@ fun Strip(
                     drawText(laid, topLeft = Offset(left + 8.dp.toPx(), y))
                 }
                 line(head, false)
-                flag(head, clock(head, shown < 60 * SECOND))
             }
             if (shown < all) {
                 val y = size.height - 2.dp.toPx()
@@ -234,7 +240,7 @@ fun Strip(
         @Composable
         fun handle(which: Knob, t: Long, name: String) {
             val x = with(density) { (width.toPx() * (t - start) / shown).coerceIn(0f, width.toPx()).toDp() }
-            Box(Modifier.offset((x - 24.dp).coerceIn(0.dp, width - 48.dp), 48.dp).size(48.dp).semantics {
+            Box(Modifier.offset((x - 24.dp).coerceIn(0.dp, width - 48.dp), 16.dp).size(48.dp).semantics {
                 contentDescription = name
                 stateDescription = clock(t, true)
                 progressBarRangeInfo = ProgressBarRangeInfo(t / 1e6f, 0f..all / 1e6f, (all / 100_000).toInt().coerceIn(0, 100_000))

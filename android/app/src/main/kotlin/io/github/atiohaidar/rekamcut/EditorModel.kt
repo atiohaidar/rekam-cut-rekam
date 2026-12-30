@@ -22,6 +22,7 @@ import io.github.atiohaidar.rekamcut.camera.CameraController
 import io.github.atiohaidar.rekamcut.camera.Lens
 import io.github.atiohaidar.rekamcut.camera.NoCamera
 import io.github.atiohaidar.rekamcut.camera.Size
+import io.github.atiohaidar.rekamcut.data.clock
 import io.github.atiohaidar.rekamcut.data.*
 import io.github.atiohaidar.rekamcut.media.Exporter
 import io.github.atiohaidar.rekamcut.media.Gallery
@@ -47,8 +48,11 @@ import kotlin.math.abs
 
 enum class Mode { Memuat, Siap, Merekam, Jeda }
 
-/** Pesan di atas layar. `video` diisi kalau ada hasil simpan yang bisa dibuka. */
-class Notice(val text: String, val video: Uri? = null)
+/** Pesan di atas layar. `video` diisi kalau ada hasil simpan, `undo` kalau yang baru terjadi bisa diurungkan. */
+class Notice(val text: String, val video: Uri? = null, val undo: Boolean = false)
+
+/** Panjang rentang, misalnya "1,5 dtk". */
+fun seconds(t: Long) = "${t / 1_000_000},${t / 100_000 % 10} dtk"
 
 class EditorModel(private val app: Application) : AndroidViewModel(app) {
     private val store = ProjectStore(app.filesDir)
@@ -66,6 +70,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     var elapsed by mutableLongStateOf(0L); private set
     /** Panjang yang menyusul sesudah rekaman ini. Lebih dari 0 berarti sedang menyisipkan. */
     val behind get() = project.pending?.rest?.total() ?: 0L
+    /** Yang sedang diisi rekaman ini, supaya jelas bagian mana yang aman. */
+    var filling by mutableStateOf<String?>(null); private set
     var quiet by mutableStateOf(false); private set
     var secondsLeft by mutableStateOf<Long?>(null); private set
     /** Kemajuan simpan 0..1, null kalau tidak sedang menyimpan. */
@@ -322,29 +328,42 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             halt()
             if (mode != Mode.Jeda) return@launch
             onCamera { camera.flip() }
-            record(inserting)
+            if (inserting) recordInto() else record()
         }
     }
 
     // ---- Merekam ----
 
-    /** Dari posisi sekarang: mengganti yang sesudahnya, atau menyisip tanpa membuang apa pun. */
-    fun record(insert: Boolean = false) {
-        if (mode != Mode.Siap && mode != Mode.Jeda || mark != null || !allowed) return
-        act { start(insert) }
+    /** Rentang yang akan diisi: bagian yang ditandai, atau titik posisi sekarang (menyisip, tidak ada yang dibuang). */
+    private fun target() = mark ?: Mark(head, head)
+
+    /** Merekam dari posisi sekarang dan mengganti semua yang sesudahnya. */
+    fun record() = record(Mark(head, total))
+
+    /** Merekam untuk mengganti bagian yang ditandai, atau menyisip di posisi sekarang. */
+    fun recordInto() = record(target())
+
+    private fun record(into: Mark) {
+        if (mode != Mode.Siap && mode != Mode.Jeda || !allowed) return
+        act { start(into) }
     }
 
     @SuppressLint("MissingPermission") // Diperiksa lewat `allowed`.
-    private suspend fun start(insert: Boolean) {
+    private suspend fun start(into: Mark) {
         notice = null
         restJob?.cancel()
         player.rest()
         waking?.join()
         if (!camera.bound) camera.bind()
-        val kept = segments.keepBefore(head)
+        val kept = segments.keepBefore(into.a)
         val id = "r-" + UUID.randomUUID()
-        commit(project.copy(pending = Pending(id, kept, if (insert) segments.keepAfter(head) else emptyList())))
+        commit(project.copy(pending = Pending(id, kept, segments.keepAfter(into.b))))
         base = kept.total()
+        filling = when {
+            into.b - into.a <= 50_000 -> if (into.a >= total - 50_000) null else "Menyisipkan · bagian lain aman"
+            into.b >= total -> "Merekam ulang dari ${clock(into.a)}"
+            else -> "Mengganti ${clock(into.a)}–${clock(into.b)}"
+        }
         elapsed = 0
         quiet = false
         stopping = false
@@ -398,6 +417,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         if (mode != Mode.Merekam) return
         // Sesudah menyisipkan, posisinya di ujung sisipan, bukan di ujung video.
         val after = behind
+        val dropped = project.pending?.let { segments.total() - it.base.total() - it.rest.total() } ?: 0L
+        val steps = project.history.size
         act(always = { settle(total - after) }) {
             stopping = true
             recording?.stop()
@@ -414,6 +435,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             finishPending()
         }?.join()
         if (message.isNotEmpty() && notice == null) notice = Notice(message)
+        // Kurang dari sedetik biasanya cuma ujung yang dirapikan.
+        if (notice == null && dropped > SECOND && project.history.size > steps) notice = Notice("${seconds(dropped)} yang lama diganti.", undo = true)
     }
 
     /** Aplikasi ditinggal: telepon masuk, tombol beranda, layar mati. */
@@ -425,6 +448,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     // ---- Menyunting ----
 
     fun seek(t: Long, dragging: Boolean = false) {
+        // Pesan "Tersimpan" dan "Urungkan" sudah lewat begitu menyunting lagi.
+        if (notice?.undo == true) notice = null
         head = t.coerceIn(0, total)
         player.scrub(dragging)
         player.seek(segments, head)
@@ -444,7 +469,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     fun setMark(m: Mark, dragging: Boolean) {
         val old = mark ?: return
         mark = m
-        seek(if (m.a == old.a && m.b != old.b) maxOf(m.a, m.b - 50_000) else m.a, dragging)
+        // Gambar mengikuti batas yang digeser. Kalau cuma dilepas, tetap di tempatnya.
+        seek(if (m == old) head else if (m.a == old.a) maxOf(m.a, m.b - 50_000) else m.a, dragging)
     }
 
     fun cancelMark() {
@@ -457,6 +483,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             player.pause()
             commit(project.copy(history = project.history + listOf(segments.remove(m.a, m.b))))
             settle(m.a)
+            notice = Notice("Dibuang ${seconds(m.b - m.a)}.", undo = true)
         }
     }
 
@@ -466,8 +493,9 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         if (!canUndo) return
         act {
             player.pause()
+            notice = null
             commit(project.copy(history = project.history.dropLast(1)))
-            settle()
+            settle(head)
         }
     }
 
@@ -483,6 +511,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
 
     // ---- Impor ----
 
+    /** Video dari galeri mengganti bagian yang ditandai, atau menyisip di posisi sekarang. */
     fun import(uri: Uri) {
         importJob = act(always = { importing = null }) {
             importing = 0f
@@ -512,13 +541,14 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
                 notice = Notice("Video ini tidak bisa dibuka.")
                 return@act
             }
-            val at = head
+            val into = target()
             commit(project.copy(
-                history = project.history + listOf(segments.insert(at, Segment(id, clip.start, clip.end))),
+                history = project.history + listOf(segments.replace(into.a, into.b, Segment(id, clip.start, clip.end))),
                 clips = project.clips + (id to clip),
             ))
             fillWaves()
-            settle(at + clip.end - clip.start)
+            settle(into.a + clip.end - clip.start)
+            notice = if (into.b > into.a) Notice("${seconds(into.b - into.a)} yang lama diganti.", undo = true) else null
         }
     }
 
@@ -565,6 +595,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
                 val result = Exporter(app, uriOf).export(segments, name) { saving = it }
                 Log.i(TAG, "Tersimpan: ${result.method}")
                 notice = Notice("Tersimpan di galeri.", result.uri)
+                head = total
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

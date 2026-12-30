@@ -40,11 +40,17 @@ class TimelineTest {
 
     @Test fun `impor disisipkan tanpa membuang apa pun`() {
         val new = seg("c", 1.0, 3.0)
-        assertEquals(segs + new, segs.insert(us(15.0), new))
-        assertEquals(listOf(new) + segs, segs.insert(0, new))
-        val mid = segs.insert(us(4.0), new)
+        assertEquals(segs + new, segs.replace(us(15.0), us(15.0), new))
+        assertEquals(listOf(new) + segs, segs.replace(0, 0, new))
+        val mid = segs.replace(us(4.0), us(4.0), new)
         assertEquals(listOf(seg("a", 0.0, 4.0), new, seg("a", 4.0, 10.0), segs[1]), mid)
         assertEquals(segs.total() + new.length, mid.total())
+    }
+
+    @Test fun `bagian yang ditandai diganti, sisanya tetap`() {
+        val new = seg("c", 1.0, 3.0)
+        assertEquals(listOf(seg("a", 0.0, 8.0), new, seg("b", 4.0, 7.0)), segs.replace(us(8.0), us(12.0), new))
+        assertEquals(listOf(new), segs.replace(0, segs.total(), new))
     }
 
     @Test fun `rekaman sisipan masuk di tengah dan sisanya tetap utuh`() {
