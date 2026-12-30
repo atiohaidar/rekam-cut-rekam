@@ -1,6 +1,6 @@
 # RekamCut untuk Android
 
-Rekam video, jeda, lalu lanjut dari menit mana pun. Bisa juga membuang bagian yang salah dan mengambil video dari galeri. Semua berjalan di ponsel, tanpa internet.
+Rekam video, jeda, lalu lanjut dari menit mana pun atau sisipkan rekaman baru di tengah. Bisa juga membuang bagian yang salah dan mengambil video dari galeri. Semua berjalan di ponsel, tanpa internet.
 
 Butuh Android 8 ke atas.
 

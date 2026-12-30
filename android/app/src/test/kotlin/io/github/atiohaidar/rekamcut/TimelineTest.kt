@@ -47,6 +47,19 @@ class TimelineTest {
         assertEquals(segs.total() + new.length, mid.total())
     }
 
+    @Test fun `rekaman sisipan masuk di tengah dan sisanya tetap utuh`() {
+        val a = Clip("a", 0, us(10.0), 0, us(9.5), 1, 0)
+        val b = Clip("b", 0, us(5.0), us(1.0), us(4.0), 1, 0)
+        val clips = mapOf("a" to a)
+        val line = listOf(seg("a", 0.0, 10.0))
+        val mid = Pending("b", line.keepBefore(us(6.0)), line.keepAfter(us(6.0)))
+        assertEquals(listOf(seg("a", 0.0, 6.0), seg("b", 1.0, 4.0), seg("a", 6.0, 10.0)), mid.finish(clips, b))
+        val front = Pending("b", line.keepBefore(0), line.keepAfter(0))
+        assertEquals(listOf(seg("b", 0.0, 4.0), line[0]), front.finish(clips, b))
+        // Tanpa sisa sama dengan menyambung biasa.
+        assertEquals(join(line, clips, b), Pending("b", line).finish(clips, b))
+    }
+
     @Test fun `hening di sambungan dirapatkan, ujung pilihan sendiri tidak`() {
         val a = Clip("a", 0, us(10.0), 0, us(9.2), 1, 0)
         val b = Clip("b", us(0.05), us(5.0), us(1.0), us(5.0), 1, 0)

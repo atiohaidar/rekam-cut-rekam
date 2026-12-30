@@ -64,6 +64,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     var mark by mutableStateOf<Mark?>(null); private set
     var base by mutableLongStateOf(0L); private set
     var elapsed by mutableLongStateOf(0L); private set
+    /** Panjang yang menyusul sesudah rekaman ini. Lebih dari 0 berarti sedang menyisipkan. */
+    val behind get() = project.pending?.rest?.total() ?: 0L
     var quiet by mutableStateOf(false); private set
     var secondsLeft by mutableStateOf<Long?>(null); private set
     /** Kemajuan simpan 0..1, null kalau tidak sedang menyimpan. */
@@ -204,7 +206,11 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         val files = withContext(Dispatchers.IO) { store.takeIds() }
         val gone = project.history.flatten().map { it.clip }.filter { it !in files }.toSet()
         if (gone.isEmpty()) return
-        commit(project.copy(history = project.history.map { h -> h.filter { it.clip !in gone } }))
+        fun List<Segment>.left() = filter { it.clip !in gone }
+        commit(project.copy(
+            history = project.history.map { it.left() },
+            pending = project.pending?.let { it.copy(base = it.base.left(), rest = it.rest.left()) },
+        ))
         notice = Notice("Ada file rekaman yang hilang dari ponsel. Sisanya aman.")
     }
 
@@ -246,7 +252,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             return
         }
         commit(project.copy(
-            history = project.history + listOf(join(p.base, project.clips, clip)),
+            history = project.history + listOf(p.finish(project.clips, clip)),
             clips = project.clips + (clip.id to clip), pending = null,
         ))
         fillWaves()
@@ -311,24 +317,25 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     /** Saat merekam, ganti kamera berarti jeda, balik, lalu lanjut. */
     fun flip() {
         if (mode != Mode.Merekam) return onCamera { camera.flip() }
+        val inserting = behind > 0
         viewModelScope.launch {
             halt()
             if (mode != Mode.Jeda) return@launch
             onCamera { camera.flip() }
-            head = total
-            record()
+            record(inserting)
         }
     }
 
     // ---- Merekam ----
 
-    fun record() {
+    /** Dari posisi sekarang: mengganti yang sesudahnya, atau menyisip tanpa membuang apa pun. */
+    fun record(insert: Boolean = false) {
         if (mode != Mode.Siap && mode != Mode.Jeda || mark != null || !allowed) return
-        act { start() }
+        act { start(insert) }
     }
 
     @SuppressLint("MissingPermission") // Diperiksa lewat `allowed`.
-    private suspend fun start() {
+    private suspend fun start(insert: Boolean) {
         notice = null
         restJob?.cancel()
         player.rest()
@@ -336,7 +343,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         if (!camera.bound) camera.bind()
         val kept = segments.keepBefore(head)
         val id = "r-" + UUID.randomUUID()
-        commit(project.copy(pending = Pending(id, kept)))
+        commit(project.copy(pending = Pending(id, kept, if (insert) segments.keepAfter(head) else emptyList())))
         base = kept.total()
         elapsed = 0
         quiet = false
@@ -389,7 +396,9 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         // Kegagalan bisa datang saat tindakan lain belum selesai. Jangan sampai terlewat.
         while (busy) delay(30)
         if (mode != Mode.Merekam) return
-        act(always = { settle() }) {
+        // Sesudah menyisipkan, posisinya di ujung sisipan, bukan di ujung video.
+        val after = behind
+        act(always = { settle(total - after) }) {
             stopping = true
             recording?.stop()
             try {

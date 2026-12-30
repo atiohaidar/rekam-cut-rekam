@@ -34,6 +34,8 @@ fun List<Segment>.slice(a: Long, b: Long): List<Segment> {
 
 fun List<Segment>.keepBefore(t: Long) = slice(0, t)
 
+fun List<Segment>.keepAfter(t: Long) = slice(t, Long.MAX_VALUE)
+
 fun List<Segment>.remove(a: Long, b: Long) = slice(0, a) + slice(b, Long.MAX_VALUE)
 
 /** Menyisipkan tanpa membuang apa pun. */

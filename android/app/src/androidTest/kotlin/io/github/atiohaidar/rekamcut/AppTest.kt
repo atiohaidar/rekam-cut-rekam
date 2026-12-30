@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -142,6 +143,43 @@ class AppTest {
         ProjectStore(context.filesDir).file(model.segments[0].clip).copyTo(File(out, "rekaman.mp4"), overwrite = true)
         context.contentResolver.openInputStream(model.notice!!.video!!)!!.use { i -> File(out, "hasil.mp4").outputStream().use { i.copyTo(it) } }
         context.contentResolver.delete(model.notice!!.video!!, null, null)
+    }
+
+    @Test fun sisipkanDiTengah() {
+        val store = ProjectStore(context.filesDir)
+        TestClips.make(store.file("a"), 320, 240, 90, 4)
+        io.github.atiohaidar.rekamcut.media.finishTake(store.file("a"), store.journal("a"))
+        val old = listOf(Segment("a", 0, 4 * SECOND))
+        store.save(Project(listOf(emptyList(), old), mapOf("a" to Clip("a", 0, 4 * SECOND, 0, 4 * SECOND, 1, 1))))
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        ui.onNodeWithText("Sisipkan").assertIsNotEnabled()
+        main { model.seek(SECOND) }
+        shot("9-sisipkan")
+        ui.onNodeWithText("Sisipkan").performClick()
+        recordFor(1500)
+        assertEquals(3 * SECOND, model.behind)
+        shot("10-menyisipkan")
+        // Ganti kamera di tengah sisipan tidak boleh membuang sisanya.
+        val flips = model.camera.canFlip
+        if (flips) {
+            val front = model.camera.front
+            main { model.flip() }
+            wait("kamera lain") { model.camera.front != front && model.mode == Mode.Merekam && !model.busy }
+            recordFor(1000)
+        }
+        pause()
+        val now = model.segments
+        assertEquals(if (flips) 4 else 3, now.size)
+        assertEquals(Segment("a", 0, SECOND), now.first())
+        assertEquals(Segment("a", SECOND, 4 * SECOND), now.last())
+        assertEquals(model.total - 3 * SECOND, model.head)
+        shot("11-tersisip")
+        repeat(now.size - 2) {
+            ui.onNodeWithContentDescription("Urungkan").performClick()
+            wait("diurungkan") { !model.busy && model.segments.size == now.size - 1 - it || model.segments == old }
+        }
+        wait("kembali utuh") { !model.busy && model.segments == old }
     }
 
     @Test fun ditinggalSaatMerekamTetapAman() {

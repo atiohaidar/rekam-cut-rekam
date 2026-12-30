@@ -211,8 +211,8 @@ fun Strip(
                 line(mark.b, true)
                 flag(head, clock(head, true))
             } else {
-                if (all - head > 50_000 && size.width - x(head) > 90.dp.toPx()) {
-                    val laid = measurer.measure("Diganti", Type.label.copy(color = c.text))
+                if (all - head > 50_000 && size.width - x(head) > 160.dp.toPx()) {
+                    val laid = measurer.measure("Diganti kalau Lanjut", Type.label.copy(color = c.text))
                     val w = laid.size.width + 16.dp.toPx()
                     val left = (maxOf(0f, x(head)) + size.width - w) / 2
                     val y = top + (high - laid.size.height) / 2

@@ -106,6 +106,7 @@ fun MainScreen(
                 }
                 else -> Unit
             }
+            if (m.mode == Mode.Jeda && m.mark == null) EditBar(m, allowed, onAllow)
             Footer(m, allowed, onAllow, onImport)
         }
 
@@ -304,13 +305,29 @@ private fun PlayerLayer(m: EditorModel) {
 private fun RecordBar(m: EditorModel) {
     val c = colors
     Canvas(Modifier.fillMaxWidth().padding(top = 14.dp).height(6.dp).clearAndSetSemantics {}) {
-        val all = m.base + m.elapsed
+        val all = m.base + m.elapsed + m.behind
         val span = maxOf(all * 1.25f, all + 10f * SECOND)
         val r = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
         val before = size.width * m.base / span
         val gap = if (m.base > 0) 4.dp.toPx() else 0f
         if (m.base > 0) drawRoundRect(c.border, size = size.copy(width = before), cornerRadius = r)
         drawRoundRect(Color(0xFFC97A6A), Offset(before + gap, 0f), size.copy(width = size.width * m.elapsed / span), r)
+        if (m.behind > 0) {
+            val from = before + gap + size.width * m.elapsed / span + 4.dp.toPx()
+            drawRoundRect(c.border, Offset(from, 0f), size.copy(width = size.width * m.behind / span), r)
+        }
+    }
+}
+
+/** Selalu tampil selama jeda, supaya garis waktu tidak bergeser saat digeser jari. */
+@Composable
+private fun EditBar(m: EditorModel, allowed: Boolean, onAllow: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Btn(
+            "Sisipkan", Modifier.weight(1f), enabled = !m.busy && !m.atEnd, leading = { Dot(colors.recDot) },
+            onClick = { if (allowed) m.record(insert = true) else onAllow() },
+        )
+        Btn("Tandai", Modifier.weight(1f), enabled = !m.busy, onClick = m::startMark)
     }
 }
 
@@ -337,14 +354,13 @@ private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImpo
                 IconBtn(Icons.undo, "Urungkan", enabled = !m.busy && m.canUndo, onClick = m::undo)
                 Btn(
                     "Lanjut" + if (m.atEnd) "" else " dari ${clock(m.head)}", Modifier.weight(1f), main = true, enabled = !m.busy,
-                    leading = { Dot(c.recDot) }, onClick = if (allowed) m::record else onAllow,
+                    leading = { Dot(c.recDot) }, onClick = { if (allowed) m.record() else onAllow() },
                 )
-                Btn("Tandai", enabled = !m.busy, onClick = m::startMark)
             }
             else -> {
                 IconBtn(Icons.import, "Tambah video dari galeri", enabled = !m.busy, onClick = onImport)
                 if (!allowed) Btn("Izinkan kamera", Modifier.weight(1f), main = true, onClick = onAllow)
-                else if (m.camera.bound) Btn("Rekam", Modifier.weight(1f), main = true, enabled = !m.busy, leading = { Dot(c.recDot) }, onClick = m::record)
+                else if (m.camera.bound) Btn("Rekam", Modifier.weight(1f), main = true, enabled = !m.busy, leading = { Dot(c.recDot) }, onClick = { m.record() })
                 else Btn("Nyalakan kamera", Modifier.weight(1f), main = true, enabled = !m.busy, onClick = m::wakeCamera)
                 if (m.camera.canFlip) IconBtn(Icons.flip, "Ganti kamera", enabled = !m.busy, onClick = m::flip)
             }
