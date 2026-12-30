@@ -218,8 +218,9 @@ fun Strip(
                 line(mark.a, true, zoom.knob == Knob.A)
                 line(mark.b, true, zoom.knob == Knob.B)
             } else {
-                if (all - head > 50_000 && size.width - x(head) > 200.dp.toPx()) {
-                    val laid = measurer.measure("Diganti kalau rekam ulang", Type.label.copy(color = c.text))
+                if (all - head > 50_000 && size.width - x(head) > 80.dp.toPx()) {
+                    val wide = size.width - x(head) > 200.dp.toPx()
+                    val laid = measurer.measure(if (wide) "Diganti kalau rekam ulang" else "Diganti", Type.label.copy(color = c.text))
                     val w = laid.size.width + 16.dp.toPx()
                     val left = (maxOf(0f, x(head)) + size.width - w) / 2
                     val y = top + (high - laid.size.height) / 2

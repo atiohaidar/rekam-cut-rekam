@@ -76,7 +76,7 @@ private enum class Sheet { Simpan, Baru, Kualitas, Isi }
 @Composable
 private fun rememberCalm(vararg keys: Any?): (() -> Unit) -> (() -> Unit) {
     val since = remember(*keys) { SystemClock.uptimeMillis() }
-    return { work -> { if (SystemClock.uptimeMillis() - since > 350) work() } }
+    return { work -> { if (SystemClock.uptimeMillis() - since > 600) work() } }
 }
 
 @Composable
@@ -381,8 +381,11 @@ private fun TimeBar(m: EditorModel, zoom: StripView) {
     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         NudgeBtn(Icons.back, "Mundur sedikit", { n, h -> nudge(-n, h) }, ::done)
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (mark == null) Label(clock(m.head, true), Type.mono, c.text, lines = 1)
-            else {
+            if (mark == null) {
+                Label(clock(m.head, true), Type.mono, c.text, lines = 1)
+                // Semua suntingan di tengah berawal dari sini, jadi harus tertulis.
+                if (m.atEnd) Label("Geser garis untuk mengubah", Type.label, c.muted, lines = 1)
+            } else {
                 Label("${clock(mark.a, true)} – ${clock(mark.b, true)}", Type.mono, c.text, lines = 1)
                 Label(if (end) "Geser akhir" else "Geser awal", Type.label, c.danger, lines = 1)
             }
@@ -406,7 +409,7 @@ private fun EditBar(m: EditorModel, onFill: () -> Unit) {
         if (m.mark == null) {
             Btn("Urungkan", each, enabled = !m.busy && m.canUndo, tight = true, onClick = calm(m::undo))
             Btn("Sisipkan", each, enabled = !m.busy, tight = true, onClick = calm(onFill))
-            Btn("Pilih bagian", each, enabled = !m.busy, tight = true, onClick = calm(m::startMark))
+            Btn("Potong", each, enabled = !m.busy, tight = true, onClick = calm(m::startMark))
         } else {
             Btn("Batal", each, onClick = calm(m::cancelMark))
             Btn("Ganti", each, enabled = !m.busy, onClick = calm(onFill))
@@ -421,7 +424,7 @@ private fun FillSheet(m: EditorModel, onClose: () -> Unit, onRecord: () -> Unit,
     val mark = m.mark
     val title = if (mark != null) "Ganti bagian ini" else if (m.atEnd) "Tambah di akhir" else "Sisipkan di ${clock(m.head)}"
     Sheet(title, onClose) {
-        Label(if (mark != null) "${clock(mark.a, true)} – ${clock(mark.b, true)} diganti. Bagian lain aman." else "Tidak ada yang dibuang.", Type.body, c.body)
+        Label(if (mark != null) "${clock(mark.a, true)} – ${clock(mark.b, true)} diganti, gambar dan suaranya. Penggantinya boleh lebih panjang atau pendek." else "Tidak ada yang dibuang.", Type.body, c.body)
         Btn("Rekam sekarang", Modifier.fillMaxWidth(), main = true, leading = { Dot(c.recDot) }, onClick = onRecord)
         Btn("Ambil dari galeri", Modifier.fillMaxWidth(), onClick = onGallery)
         Btn("Batal", Modifier.fillMaxWidth(), onClick = onClose)
@@ -431,7 +434,7 @@ private fun FillSheet(m: EditorModel, onClose: () -> Unit, onRecord: () -> Unit,
 @Composable
 private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImport: () -> Unit, sheet: Any?) {
     val c = colors
-    val calm = rememberCalm(m.mode, m.mark == null, sheet)
+    val calm = rememberCalm(m.mode, m.mark == null, sheet, m.busy)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 88.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
