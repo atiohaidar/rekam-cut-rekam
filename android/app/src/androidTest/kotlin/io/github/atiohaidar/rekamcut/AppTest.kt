@@ -106,6 +106,7 @@ class AppTest {
         main { model.seek(2 * SECOND) }
         ui.waitForIdle()
         shot("4-lanjut-dari")
+        pass(500)
         ui.onNodeWithText("Rekam ulang dari 00:02").assertIsDisplayed().performClick()
         recordFor(3000)
         pause()
@@ -115,12 +116,15 @@ class AppTest {
 
         // Tandai lalu buang.
         main { model.seek(SECOND) }
+        pass(500)
         ui.onNodeWithText("Pilih bagian").performClick()
         main { model.setMark(Mark(SECOND, 2_500_000), false) }
         ui.waitForIdle()
         shot("5-tandai")
+        pass(500)
         ui.onNodeWithText("Buang 1,5 dtk").performClick()
         wait("terbuang") { model.total == joined - 1_500_000 && !model.busy }
+        pass(500)
         ui.onAllNodesWithText("Urungkan").onLast().performClick()
         wait("diurungkan") { model.total == joined && !model.busy }
 
@@ -138,6 +142,7 @@ class AppTest {
         main { model.save("Uji kamera") }
         wait("tersimpan", 90) { model.saving == null && model.notice != null }
         assertNotNull(model.notice!!.text, model.notice!!.video)
+        ui.waitForIdle()
         shot("7-tersimpan")
         // Disimpan bersama gambar layar supaya bisa diperiksa di luar emulator.
         val out = File(context.getExternalFilesDir(null), "gambar")
@@ -156,6 +161,7 @@ class AppTest {
         wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
         main { model.seek(SECOND) }
         shot("9-sisipkan")
+        pass(500)
         ui.onNodeWithText("Sisipkan").performClick()
         shot("9b-pilihan")
         ui.onNodeWithText("Rekam sekarang").performClick()
@@ -178,6 +184,7 @@ class AppTest {
         assertEquals(model.total - 3 * SECOND, model.head)
         shot("11-tersisip")
         repeat(now.size - 2) {
+            pass(500)
             ui.onAllNodesWithText("Urungkan").onLast().performClick()
             wait("diurungkan") { !model.busy && model.segments.size == now.size - 1 - it || model.segments == old }
         }
@@ -248,6 +255,7 @@ class AppTest {
         wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
         main { model.seek(5 * SECOND) }
         shot("12-jeda-panjang")
+        pass(500)
         ui.onNodeWithText("Pilih bagian").performClick()
         pass(600)
         assertEquals(Mark(5 * SECOND, 8 * SECOND), model.mark)
@@ -255,9 +263,12 @@ class AppTest {
         ui.onNodeWithContentDescription("Maju sedikit").performClick()
         wait("geser") { model.mark == Mark(5_100_000, 8 * SECOND) }
         shot("13-pilih-bagian")
+        pass(500)
         ui.onNodeWithText("Ganti").performClick()
         shot("14-ganti")
         ui.onNodeWithText("Ambil dari galeri").assertExists()
+        ui.onAllNodesWithText("Batal").onLast().performClick()
+        ui.waitForIdle()
         main { model.import(android.net.Uri.fromFile(other)) }
         wait("diganti") { model.segments.size == 3 && !model.busy }
         assertEquals(Segment("a", 0, 5_100_000), model.segments.first())
@@ -266,7 +277,12 @@ class AppTest {
         main { model.undo() }
         wait("kembali") { model.segments == old && !model.busy }
 
-        main { model.seek(5 * SECOND); model.startMark(); model.recordInto() }
+        main { model.seek(5 * SECOND) }
+        pass(500)
+        ui.onNodeWithText("Pilih bagian").performClick()
+        pass(500)
+        ui.onNodeWithText("Ganti").performClick()
+        ui.onNodeWithText("Rekam sekarang").performClick()
         recordFor(1500)
         assertEquals("Mengganti 00:05–00:08", model.filling)
         shot("15-mengganti")
