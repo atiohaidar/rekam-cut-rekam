@@ -25,6 +25,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Presentasi: merekam layar, dengan muka dan penunjuk melayang di atas aplikasi lain. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <application
         android:allowBackup="false"
@@ -56,6 +61,10 @@
             android:name=".SaveService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
+        <service
+            android:name=".screen.ScreenService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|camera|microphone" />
         <!-- Memasang modul Photo Picker di Android lama lewat layanan Google. -->
         <service
             android:name="com.google.android.gms.metadata.ModuleDependencies"

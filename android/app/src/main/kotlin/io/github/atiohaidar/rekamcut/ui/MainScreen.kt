@@ -72,7 +72,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-private enum class Sheet { Simpan, Baru, Kualitas, Isi, Mic }
+private enum class Sheet { Simpan, Baru, Kualitas, Isi, Mic, Layar }
 
 /**
  * Menahan ketukan sesaat setelah susunan tombol berganti, supaya ketuk ganda tidak kena tombol
@@ -87,7 +87,7 @@ private fun rememberCalm(vararg keys: Any?): (() -> Unit) -> (() -> Unit) {
 @Composable
 fun MainScreen(
     m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImport: () -> Unit,
-    onOpen: (Uri) -> Unit, onShare: (Uri) -> Unit, onSave: (String) -> Unit,
+    onOpen: (Uri) -> Unit, onShare: (Uri) -> Unit, onSave: (String) -> Unit, onPresent: (wide: Boolean) -> Unit,
 ) {
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -155,7 +155,11 @@ fun MainScreen(
                     }
                 }
             }
-            Sheet.Isi -> FillSheet(m, { sheet = null }, {
+            Sheet.Layar -> ScreenSheet(m, { sheet = null }) {
+                sheet = null
+                if (allowed) onPresent(it) else onAllow()
+            }
+            Sheet.Isi -> FillSheet(m, { sheet = null }, { sheet = Sheet.Layar }, {
                 sheet = null
                 if (allowed) m.recordInto() else onAllow()
             }) {
@@ -199,6 +203,7 @@ private fun Header(m: EditorModel, allowed: Boolean, open: (Sheet) -> Unit) {
                 open(Sheet.Simpan)
             }
         } else if (m.mode == Mode.Siap && allowed && m.camera.bound && m.camera.sizes.isNotEmpty()) {
+            IconBtn(Icons.screen, "Presentasi") { open(Sheet.Layar) }
             IconBtn(Icons.mic, "Mikrofon") { open(Sheet.Mic) }
             Box(
                 Modifier.height(48.dp).clip(Corner).background(c.surface).border(1.dp, c.border, Corner)
@@ -220,7 +225,8 @@ private fun Stage(m: EditorModel, allowed: Boolean, modifier: Modifier) {
             }
         }
         // Pratinjau tetap dipasang di belakang selama jeda, supaya Lanjut tidak perlu menyalakan ulang kamera.
-        if (allowed) CameraLayer(m)
+        if (allowed && !m.screen) CameraLayer(m)
+        if (m.screen) ScreenLayer(m)
         if (m.mode == Mode.Jeda) {
             Box(Modifier.fillMaxSize().background(c.bg), contentAlignment = Alignment.Center) { PlayerLayer(m) }
         }
@@ -318,6 +324,45 @@ private fun BoxScope.CameraLayer(m: EditorModel) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Yang terlihat kalau RekamCut dibuka di tengah presentasi. */
+@Composable
+private fun ScreenLayer(m: EditorModel) {
+    val c = colors
+    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Glyph(Icons.screen, c.text, Modifier.size(40.dp))
+        if (m.elapsed > 0) Label(clock(m.base + m.elapsed), Type.mono, c.text, Modifier.semantics { contentDescription = "Merekam layar" })
+        Label(
+            if (m.elapsed > 0) "Layar sedang direkam, termasuk halaman ini. Kembali ke presentasimu." else "Buka presentasimu, lalu ketuk Mulai.",
+            Type.body, c.body, align = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        if (m.quiet) Label("Mic tidak terdengar", Type.label, c.warnInk, Modifier.background(c.warnBg, Corner).padding(horizontal = 12.dp, vertical = 5.dp))
+    }
+}
+
+/** Penjelasan singkat sebelum dialog izin dari Android. */
+@Composable
+private fun ScreenSheet(m: EditorModel, onClose: () -> Unit, onNext: (wide: Boolean) -> Unit) {
+    val c = colors
+    var wide by rememberSaveable { mutableStateOf(m.segments.isEmpty() || m.player.aspect >= 1f) }
+    Sheet("Presentasi", onClose) {
+        Label("Layar direkam bersama mukamu. Buka PowerPoint atau aplikasi lain, lalu ketuk Mulai.", Type.body, c.body)
+        Actions {
+            for ((name, on) in listOf("Rebah" to true, "Tegak" to false)) {
+                Box(
+                    Modifier.weight(1f).height(48.dp).clip(Corner).background(if (wide == on) c.bg2 else c.surface)
+                        .border(if (wide == on) 2.dp else 1.dp, if (wide == on) c.text else c.border, Corner)
+                        .selectable(wide == on, role = Role.RadioButton) { wide = on },
+                    contentAlignment = Alignment.Center,
+                ) { Label(name, Type.button, c.text) }
+            }
+        }
+        Actions {
+            Btn("Batal", Modifier.weight(1f), onClick = onClose)
+            Btn("Lanjut", Modifier.weight(1f), main = true, enabled = !m.busy) { onNext(wide) }
         }
     }
 }
@@ -430,13 +475,14 @@ private fun EditBar(m: EditorModel, onFill: () -> Unit) {
 
 /** Mengisi titik atau bagian terpilih, dengan rekaman baru atau video dari galeri. */
 @Composable
-private fun FillSheet(m: EditorModel, onClose: () -> Unit, onRecord: () -> Unit, onGallery: () -> Unit) {
+private fun FillSheet(m: EditorModel, onClose: () -> Unit, onScreen: () -> Unit, onRecord: () -> Unit, onGallery: () -> Unit) {
     val c = colors
     val mark = m.mark
     val title = if (mark != null) "Ganti bagian ini" else if (m.atEnd) "Tambah di akhir" else "Sisipkan di ${clock(m.head)}"
     Sheet(title, onClose) {
         Label(if (mark != null) "${clock(mark.a, true)} – ${clock(mark.b, true)} diganti, gambar dan suaranya. Penggantinya boleh lebih panjang atau pendek." else "Tidak ada yang dibuang.", Type.body, c.body)
         Btn("Rekam sekarang", Modifier.fillMaxWidth(), main = true, leading = { Dot(c.recDot) }, onClick = onRecord)
+        Btn("Rekam layar", Modifier.fillMaxWidth(), leading = { Glyph(Icons.screen, c.text) }, onClick = onScreen)
         Btn("Ambil dari galeri", Modifier.fillMaxWidth(), onClick = onGallery)
         Btn("Batal", Modifier.fillMaxWidth(), onClick = onClose)
     }
@@ -454,8 +500,8 @@ private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImpo
         when {
             m.mode == Mode.Memuat -> Unit
             m.mode == Mode.Merekam -> {
-                Btn(if (m.busy) "Menyiapkan…" else "Jeda", Modifier.weight(1f), main = true, enabled = !m.busy, leading = { Glyph(Icons.pause, c.onDark) }, onClick = calm(m::pause))
-                if (m.camera.canFlip) IconBtn(Icons.flip, "Ganti kamera", enabled = !m.busy, onClick = m::flip)
+                Btn(if (m.busy) "Menyiapkan…" else if (!m.screen) "Jeda" else if (m.elapsed > 0) "Selesai" else "Batal", Modifier.weight(1f), main = true, enabled = !m.busy, leading = { Glyph(Icons.pause, c.onDark) }, onClick = calm(m::pause))
+                if (m.camera.canFlip && !m.screen) IconBtn(Icons.flip, "Ganti kamera", enabled = !m.busy, onClick = m::flip)
             }
             m.mode == Mode.Jeda && mark != null -> {
                 Btn("Buang ${seconds(mark.b - mark.a)}", Modifier.weight(1f), danger = true, enabled = !m.busy, onClick = calm(m::cut))

@@ -297,6 +297,104 @@ class AppTest {
         shot("16-diganti")
     }
 
+    /** Tombol melayang bukan milik Compose, jadi dicari lewat jendela sistem seperti pembaca layar. */
+    private fun tapFloating(name: String) {
+        val ui = inst.uiAutomation
+        ui.serviceInfo = ui.serviceInfo.apply { flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        fun find(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+            if (n == null) return null
+            if (n.text?.toString() == name || n.contentDescription?.toString()?.startsWith(name) == true) return n
+            return (0 until n.childCount).firstNotNullOfOrNull { find(n.getChild(it)) }
+        }
+        val until = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < until) {
+            val node = ui.windows.filter { it.title?.toString() == "RekamCut" || it.root?.packageName == context.packageName }.firstNotNullOfOrNull { find(it.root) }
+            if (node != null && node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return
+            Thread.sleep(200)
+        }
+        photo("gagal-melayang")
+        fail("Tidak ada tombol $name")
+    }
+
+    /** Seperti [shot], tapi tanpa menunggu layar RekamCut karena yang terbuka aplikasi lain. */
+    private fun photo(name: String) {
+        Thread.sleep(900)
+        val dir = File(context.getExternalFilesDir(null), "gambar").apply { mkdirs() }
+        inst.uiAutomation.takeScreenshot()?.let { b -> File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) } }
+    }
+
+    @Test fun presentasiMerekamLayarDanMuka() {
+        val stages = io.github.atiohaidar.rekamcut.screen.ScreenTake
+        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+        shell("appops set ${context.packageName} PROJECT_MEDIA allow")
+        context.getSharedPreferences("presentasi", 0).edit().clear().commit()
+        launch()
+        wait("kamera") { model.mode == Mode.Siap && model.camera.bound }
+        pass(700)
+        ui.onNodeWithContentDescription("Presentasi").performClick()
+        pass(700)
+        shot("20-presentasi")
+        ui.onNodeWithText("Lanjut").performClick()
+        wait("siap") { stages.service != null && model.mode == Mode.Merekam }
+        shell("am start -a android.settings.SETTINGS")
+        Thread.sleep(2500)
+        photo("21-siap-mulai")
+        try {
+            tapFloating("Mulai")
+            wait("merekam layar") { stages.elapsed > 1_500_000 }
+            inst.uiAutomation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
+            Thread.sleep(2000)
+            photo("22-rebah")
+            tapFloating("Mukamu")
+            tapFloating("Muka di pinggir kiri")
+            photo("23-atur")
+            assertEquals("tidak dijeda saat aplikasi ditinggal", Mode.Merekam, model.mode)
+            tapFloating("Selesai")
+            wait("selesai") { model.mode == Mode.Jeda && !model.busy }
+        } finally {
+            inst.uiAutomation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+        }
+        assertNull(model.notice?.text, model.notice)
+        assertFalse(stages.active)
+        val clip = model.segments.single().clip
+        val file = ProjectStore(context.filesDir).file(clip)
+        file.copyTo(File(context.getExternalFilesDir(null), "gambar/presentasi.mp4"), overwrite = true)
+        android.media.MediaMetadataRetriever().use26 { r ->
+            r.setDataSource(file.path)
+            fun of(k: Int) = r.extractMetadata(k)
+            val w = of(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)!!.toInt()
+            val h = of(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)!!.toInt()
+            val ms = of(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+            Log.i("RekamCut", " UJI presentasi: ${w}x$h $ms ms, suara ${of(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)}")
+            assertTrue("$w x $h", w * 9 == h * 16)
+            assertTrue("$ms", ms > 3_500)
+            assertEquals("yes", of(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
+        }
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        pass(1500)
+        shot("24-hasil")
+        main { model.save("Uji presentasi") }
+        wait("tersimpan", 90) { model.notice != null }
+        assertEquals("Tersimpan di galeri.", model.notice!!.text)
+        context.contentResolver.delete(model.notice!!.video!!, null, null)
+
+        // Disisipkan di tengah, lalu dibatalkan sebelum mulai: garis waktunya tidak berubah.
+        val before = model.total
+        main { model.seek(before / 2) }
+        wait("siap lagi") { !model.busy }
+        pass(750)
+        ui.onNodeWithText("Sisipkan").performClick()
+        pass(700)
+        ui.onNodeWithText("Rekam layar").performClick()
+        pass(700)
+        ui.onNodeWithText("Lanjut").performClick()
+        wait("siap kedua") { stages.service != null && model.mode == Mode.Merekam }
+        Thread.sleep(1500)
+        tapFloating("Batal")
+        wait("batal") { model.mode == Mode.Jeda && !model.busy && !stages.active }
+        assertEquals(before, model.total)
+    }
+
     /** Dua ukuran berbeda, supaya harus dikodekan ulang dan cukup lama untuk ditinggal. */
     private fun longProject() {
         val store = ProjectStore(context.filesDir)

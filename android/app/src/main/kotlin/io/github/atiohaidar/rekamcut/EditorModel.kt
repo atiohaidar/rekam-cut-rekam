@@ -2,6 +2,7 @@ package io.github.atiohaidar.rekamcut
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.StatFs
 import android.provider.OpenableColumns
@@ -27,6 +28,7 @@ import io.github.atiohaidar.rekamcut.data.clock
 import io.github.atiohaidar.rekamcut.data.*
 import io.github.atiohaidar.rekamcut.media.Exporter
 import io.github.atiohaidar.rekamcut.media.Gallery
+import io.github.atiohaidar.rekamcut.screen.ScreenTake
 import io.github.atiohaidar.rekamcut.media.TimelinePlayer
 import io.github.atiohaidar.rekamcut.media.finishTake
 import io.github.atiohaidar.rekamcut.media.measure
@@ -42,6 +44,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -117,8 +120,20 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            ScreenTake.ended.collect {
+                if (it == null) return@collect
+                while (mode == Mode.Memuat) delay(30)
+                halt(it.message)
+                ScreenTake.ended.compareAndSet(it, null)
+            }
+        }
+        viewModelScope.launch {
             while (true) {
                 delay(33)
+                if (ScreenTake.active) {
+                    elapsed = ScreenTake.elapsed
+                    quiet = ScreenTake.quiet
+                }
                 if (player.playing) head = player.time.coerceIn(0, total)
             }
         }
@@ -192,6 +207,12 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             null
         }
         if (saved != null) project = saved
+        // Dibuka lagi di tengah presentasi: filenya masih ditulis, jadi jangan dipulihkan atau dibersihkan.
+        if (ScreenTake.active && project.pending != null) {
+            base = project.pending!!.base.total()
+            mode = Mode.Merekam
+            return fillWaves()
+        }
         dropMissing()
         try {
             finishPending()
@@ -363,15 +384,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         act { start(into) }
     }
 
-    @SuppressLint("MissingPermission") // Diperiksa lewat `allowed`.
-    private suspend fun start(into: Mark) {
-        notice = null
-        restJob?.cancel()
-        player.rest()
-        mics.quiet()
-        val heard = mics.open()
-        waking?.join()
-        if (!camera.bound) camera.bind()
+    /** Mencatat rekaman yang akan masuk ke `into`, supaya bisa dipulihkan kalau aplikasi mati. */
+    private suspend fun open(into: Mark): String {
         val kept = segments.keepBefore(into.a)
         val id = "r-" + UUID.randomUUID()
         commit(project.copy(pending = Pending(id, kept, segments.keepAfter(into.b))))
@@ -381,6 +395,49 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             into.b >= total -> "Merekam ulang dari ${clock(into.a)}"
             else -> "Mengganti ${clock(into.a)}–${clock(into.b)}"
         }
+        return id
+    }
+
+    /** Layar sedang direkam, atau tinggal menunggu tombol Mulai di layar presentasi. */
+    val screen get() = ScreenTake.active
+
+    /** Menyiapkan rekam layar di posisi sekarang. `onReady` dipanggil saat pemakai boleh pindah aplikasi. */
+    fun recordScreen(consent: Intent, wide: Boolean, onReady: () -> Unit) {
+        if (mode != Mode.Siap && mode != Mode.Jeda || !allowed) return
+        act {
+            notice = null
+            restJob?.cancel()
+            player.rest()
+            mics.quiet()
+            val heard = mics.open()
+            waking?.join()
+            camera.unbind()
+            val id = open(target())
+            elapsed = 0
+            quiet = false
+            try {
+                ScreenTake.prepare(app, ScreenTake.Request(consent, store.file(id), wide, mics.chosen?.device))
+            } catch (e: RuntimeException) {
+                commit(project.copy(pending = null))
+                settle(head)
+                throw e
+            }
+            mode = Mode.Merekam
+            if (!heard) mics.chosen?.let { notice = Notice("${it.name} tidak tersambung. Merekam dengan mic lain.") }
+            onReady()
+        }
+    }
+
+    @SuppressLint("MissingPermission") // Diperiksa lewat `allowed`.
+    private suspend fun start(into: Mark) {
+        notice = null
+        restJob?.cancel()
+        player.rest()
+        mics.quiet()
+        val heard = mics.open()
+        waking?.join()
+        if (!camera.bound) camera.bind()
+        val id = open(into)
         elapsed = 0
         quiet = false
         stopping = false
@@ -438,13 +495,17 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     private suspend fun halt(message: String = "") {
         // Kegagalan bisa datang saat tindakan lain belum selesai. Jangan sampai terlewat.
         while (busy) delay(30)
-        if (mode != Mode.Merekam) return
+        if (mode != Mode.Merekam) {
+            if (message.isNotEmpty()) notice = Notice(message)
+            return
+        }
         // Sesudah menyisipkan, posisinya di ujung sisipan, bukan di ujung video.
         val after = behind
         val dropped = project.pending?.let { segments.total() - it.base.total() - it.rest.total() } ?: 0L
         val steps = project.history.size
         act(always = { settle(total - after) }) {
             stopping = true
+            if (ScreenTake.active) withTimeoutOrNull(20_000) { ScreenTake.finish() }
             recording?.stop()
             try {
                 withTimeout(20_000) { finished?.await() }
@@ -468,7 +529,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     fun left() {
         player.pause()
         mics.quiet()
-        if (mode == Mode.Merekam) viewModelScope.launch { halt("Rekaman dijeda karena aplikasi ditinggal.") }
+        if (mode == Mode.Merekam && !screen) viewModelScope.launch { halt("Rekaman dijeda karena aplikasi ditinggal.") }
     }
 
     // ---- Menyunting ----
