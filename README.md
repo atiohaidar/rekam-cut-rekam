@@ -21,6 +21,6 @@ Kamera hanya bisa dipakai lewat `localhost` atau HTTPS.
 - `player.ts` dan `export.ts` membaca klip lewat `media.ts` yang sama, jadi yang diputar sama dengan yang disimpan.
 - Merekam dan menyimpan memakai WebCodecs lewat [Mediabunny](https://mediabunny.dev), tanpa FFmpeg.
 
-Pintasan: `R` rekam/jeda, `Spasi` putar, panah geser 0,1 detik (`Shift` 1 detik), `Ctrl+Z` urungkan.
+Pintasan: `Spasi` mulai, jeda, dan putar. `R` rekam dari posisi garis. Panah kiri dan kanan geser 1 detik (`Shift` 0,1 detik). `Ctrl+Z` urungkan.
 
 Versi lama ada di `lama/`.

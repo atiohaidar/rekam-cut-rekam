@@ -77,8 +77,8 @@ try {
   ok('cek suara mic');
 
   await knob().press('Home');
-  await knob().press('Shift+ArrowRight');
-  await knob().press('Shift+ArrowRight');
+  await knob().press('ArrowRight');
+  await knob().press('ArrowRight');
   await btn('Rekam ulang dari 00:02').waitFor();
   await page.waitForTimeout(300);
   await shot('3-jeda');
@@ -99,7 +99,7 @@ try {
   ok('putar melewati sambungan');
 
   await tap('Potong');
-  await knob('Akhir bagian').press('ArrowLeft');
+  await knob('Akhir bagian').press('Shift+ArrowLeft');
   await shot('4-tandai');
   await tap(/^Buang/);
   await knob().waitFor();
@@ -123,7 +123,7 @@ try {
 
   // Menyisipkan rekaman baru: yang lama tetap utuh, dan garisnya berhenti di ujung sisipan.
   await knob().press('Home');
-  await knob().press('Shift+ArrowRight');
+  await knob().press('ArrowRight');
   await tap('Sisipkan');
   await shot('5b-sisipkan');
   await recordFor('Rekam sekarang', 2000);
@@ -140,7 +140,7 @@ try {
   // Mengganti bagian dengan video dari perangkat. Hasil simpan tadi dipakai sebagai videonya.
   const imported = join(out, `${browser}.mp4`);
   await knob().press('Home');
-  await knob().press('Shift+ArrowRight');
+  await knob().press('ArrowRight');
   await tap('Potong');
   await btn('Maju sedikit').click();
   near(+(await knob('Awal bagian').getAttribute('aria-valuenow')), 1.1, 0.01, 'geser halus');
@@ -184,7 +184,7 @@ try {
   ok('pulih sesudah halaman mati');
 
   await page.setViewportSize({ width: 390, height: 780 });
-  await knob().press('Shift+ArrowLeft');
+  await knob().press('ArrowLeft');
   await page.waitForTimeout(400);
   await shot('6-hp-jeda');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -240,6 +240,39 @@ try {
 
   if (part !== 'utama') {
   await page.setViewportSize({ width: 1100, height: 720 });
+  // Pintasan: mulai, salah ngomong, jeda, mundur, rekam lagi. Semuanya tanpa tetikus.
+  await btn('Kamera & mic').click();
+  await btn('Selesai').click();
+  await page.waitForTimeout(500);
+  await shot('8-pintasan');
+  await page.keyboard.press('Space');
+  await page.getByText(/^Merekam \d/).waitFor();
+  await page.waitForTimeout(4000);
+  await page.keyboard.press('Space');
+  await knob().waitFor();
+  const spoken = await len();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  near(await now(), spoken - 2, 0.05, 'mundur dua detik');
+  await shot('8b-pintasan-jeda');
+  await page.keyboard.press('r');
+  await page.getByText(/^Merekam \d/).waitFor();
+  await page.waitForTimeout(2500);
+  await page.keyboard.press('Space');
+  await knob().waitFor();
+  near(await len(), spoken + 0.4, 0.9, 'dua detik terakhir diganti');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('ArrowLeft');
+  const heard = await now();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(500);
+  assert.ok((await now()) > heard, 'Spasi memutar');
+  ok('merekam ulang hanya dengan pintasan');
+  await btn('Baru').click();
+  await btn('Hapus').click();
+  await btn('Rekam').waitFor();
+
   // Presentasi: layar tiruan digabung dengan muka, dan tata letaknya berganti saat merekam.
   await btn('Presentasi').click();
   await btn('Berhenti berbagi').waitFor();

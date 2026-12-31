@@ -103,7 +103,7 @@
     else set(drag, t);
   }
   function key(e: KeyboardEvent, which: 'head' | 'a' | 'b', now: number) {
-    const step = e.shiftKey ? 1 : 0.1;
+    const step = e.shiftKey ? 0.1 : 1;
     const to = {
       ArrowLeft: now - step, ArrowDown: now - step, ArrowRight: now + step, ArrowUp: now + step, Home: 0, End: all,
     }[e.key];

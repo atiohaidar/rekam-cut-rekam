@@ -48,6 +48,7 @@
   let presenter = $state.raw<Presenter | null>(null);
   let layout = $state.raw<Layout>(savedLayout());
   let arranging = $state(false);
+  let focused = $state(document.hasFocus());
 
   function savedLayout(): Layout {
     try {
@@ -575,6 +576,7 @@
   const reset = () =>
     act(async () => {
       newDlg.close();
+      playing = false;
       await player?.close();
       player = undefined!;
       await store.clearAll();
@@ -626,15 +628,27 @@
   }
 
   function keys(e: KeyboardEvent) {
-    if (e.repeat || busy || document.querySelector('dialog[open]')) return;
+    if (e.defaultPrevented || busy || document.querySelector('dialog[open]')) return;
+    // Tombol yang dipilih lewat papan ketik tetap ditekan dengan Spasi seperti biasa.
     const onButton = e.target instanceof HTMLButtonElement;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    const key = e.key.toLowerCase();
+    const arrow = { arrowleft: -1, arrowright: 1 }[key];
+    if ((e.ctrlKey || e.metaKey) && key === 'z') {
       if (mode === 'jeda') void undo();
     } else if (e.ctrlKey || e.metaKey || e.altKey) return;
-    else if (e.key.toLowerCase() === 'r') {
-      if (mode === 'merekam') void halt();
-      else if (mode === 'jeda' ? !mark : stream) void start();
-    } else if (e.key === ' ' && mode === 'jeda' && !onButton) toggle();
+    else if (key === 'r' || (key === ' ' && !onButton)) {
+      if (e.repeat) return e.preventDefault();
+      calm(() => {
+        if (mode === 'merekam') void halt();
+        else if (mode === 'siap') stream && void start();
+        else if (mode === 'jeda' && key === ' ') toggle();
+        else if (mode === 'jeda' && !mark) void start();
+      })();
+    } else if (arrow && mode === 'jeda') {
+      const by = arrow * (e.shiftKey ? 0.1 : 1);
+      if (mark) nudge(by);
+      else seek(Math.min(all, Math.max(0, head + by)));
+    }
     else if (e.key === 'Escape' && mark) mark = null;
     else return;
     e.preventDefault();
@@ -642,6 +656,9 @@
 </script>
 
 <svelte:window
+  onclickcapture={(e) => e.detail > 0 && (e.target as Element).closest?.('button')?.blur()}
+  onfocus={() => (focused = true)}
+  onblur={() => (focused = false)}
   onkeydown={keys}
   onbeforeunload={(e) => (mode === 'merekam' || saving) && e.preventDefault()}
 />
@@ -765,6 +782,15 @@
       {/if}
     {/if}
   </footer>
+  {#if mode === 'merekam' || mode === 'jeda' || (mode === 'siap' && stream)}
+    <p class={['hint', { away: !focused }]}>
+      {#if !focused}Klik jendela ini dulu supaya pintasannya jalan.
+      {:else if mode === 'merekam'}<kbd>Spasi</kbd> jeda
+      {:else if mode === 'siap'}<kbd>Spasi</kbd> mulai merekam
+      {:else if mark}<kbd>←</kbd><kbd>→</kbd> geser batas <kbd>Spasi</kbd> putar <kbd>Esc</kbd> batal
+      {:else}<kbd>←</kbd><kbd>→</kbd> mundur dan maju 1 detik <kbd>Spasi</kbd> putar <kbd>R</kbd> rekam dari sini{/if}
+    </p>
+  {/if}
 </main>
 
 {#snippet screenIcon()}
@@ -915,6 +941,10 @@
   .bar .rest { background: none; }
   .strip { flex: none; padding-top: 8px; }
   footer { flex: none; min-height: 84px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .hint { display: none; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding-bottom: 14px; font-size: 13px; color: var(--muted); }
+  .hint kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: 500 12px var(--mono); }
+  .hint kbd:not(:first-child):not(kbd + kbd) { margin-left: 10px; }
+  @media (hover: hover) and (min-width: 600px) { .hint { display: flex; } }
   .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--rec-dot); }
   @media (max-width: 599px) {
     main { padding-inline: 16px; }
