@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "node --test tests/timeline.test.ts",
+    "test": "node --test tests/timeline.test.ts tests/layout.test.ts",
     "test:e2e": "node tests/e2e.mjs"
   },
   "dependencies": {

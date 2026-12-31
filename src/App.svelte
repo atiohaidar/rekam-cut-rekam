@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import LayoutBar from './LayoutBar.svelte';
   import Strip from './Strip.svelte';
   import { clearTemp, exportVideo } from './lib/export.ts';
+  import { START, type Layout } from './lib/layout.ts';
   import { buildClip, importClip, readPeaks } from './lib/media.ts';
   import { MicCheck } from './lib/mic.ts';
   import { Player } from './lib/player.ts';
+  import { askScreen, canPresent, handle, Presenter } from './lib/present.ts';
   import { BYTES_PER_SECOND, record, Unsupported, type Recording } from './lib/recorder.ts';
   import * as store from './lib/store.ts';
   import { clock, keepAfter, keepBefore, remove, replace, total, type Segment } from './lib/timeline.ts';
@@ -41,6 +44,20 @@
   let left = $state<number | null>(null);
   const minutes = $derived(left === null ? null : Math.floor(left / 60));
 
+  /** Layar yang sedang dibagikan. Selama ada, yang direkam adalah gabungan layar dan muka. */
+  let presenter = $state.raw<Presenter | null>(null);
+  let layout = $state.raw<Layout>(savedLayout());
+  let arranging = $state(false);
+  let focused = $state(document.hasFocus());
+
+  function savedLayout(): Layout {
+    try {
+      return { ...START, ...JSON.parse(localStorage.getItem('presentasi') ?? '{}') };
+    } catch {
+      return START;
+    }
+  }
+
   const clips = new Map<string, store.Clip>();
   const segs = $derived(history[history.length - 1]);
   const all = $derived(total(segs));
@@ -52,6 +69,7 @@
   let saveDlg: HTMLDialogElement;
   let newDlg: HTMLDialogElement;
   let fillDlg: HTMLDialogElement;
+  let presentDlg: HTMLDialogElement;
   let picker: HTMLInputElement;
   let mic: MicCheck | null = null;
   let audio: AudioContext;
@@ -65,6 +83,50 @@
   $effect(() => {
     if (live) live.srcObject = stream;
   });
+
+  $effect(() => presenter?.setFace(stream?.getVideoTracks()[0] ?? null));
+
+  function setLayout(l: Layout) {
+    layout = l;
+    if (presenter) presenter.layout = l;
+    localStorage.setItem('presentasi', JSON.stringify(l));
+  }
+
+  /** Memilih layar, atau membuka pengaturannya kalau sudah dibagikan. */
+  async function present() {
+    if (busy) return;
+    if (playing) toggle();
+    if (!presenter) {
+      let failed = '';
+      await act(async () => {
+        const s = await askScreen().catch((e) => {
+          // Membatalkan pilihan layar bukan kesalahan.
+          if (e.name !== 'NotAllowedError') failed = 'Layar tidak bisa dibagikan. Coba pilih jendela lain.';
+          return null;
+        });
+        if (!s) return;
+        const p: Presenter = new Presenter(s, layout, () => presenter === p && unshare('Layar berhenti dibagikan.'));
+        presenter = p;
+        if (!stream) await openCamera();
+      });
+      if (failed) error = failed;
+      if (!presenter) return;
+    }
+    if (mode === 'jeda') {
+      arranging = true;
+      presentDlg.showModal();
+    }
+  }
+
+  async function unshare(message = '') {
+    const p = presenter;
+    if (!p) return;
+    presentDlg.close();
+    if (mode === 'merekam') await halt(message + ' Rekaman sampai sini aman.');
+    else if (message) notice = { text: message };
+    presenter = null;
+    p.close();
+  }
 
   const NEAR = 15;
   const dtk = (t: number) => `${t.toFixed(1).replace('.', ',')} dtk`;
@@ -158,7 +220,10 @@
       if (mode === 'memuat') void pause();
     });
     navigator.mediaDevices?.addEventListener('devicechange', listDevices);
-    return () => stream?.getTracks().forEach((t) => t.stop());
+    return () => {
+      presenter?.close();
+      stream?.getTracks().forEach((t) => t.stop());
+    };
   });
 
   async function listDevices() {
@@ -246,7 +311,7 @@
       void navigator.storage?.persist?.();
       pending = { clip, base: kept, rest };
       await store.saveProject({ history, pending });
-      rec = await record(stream!, clip, (e) => void halt(explain(e) + ' Rekaman sampai sini aman.'));
+      rec = await record(stream!, clip, (e) => void halt(explain(e) + ' Rekaman sampai sini aman.'), presenter);
       base = total(kept);
       elapsed = 0;
       filling = into.b - into.a <= 0.05 ? (into.a >= all - 0.05 ? '' : 'Menyisipkan · bagian lain aman')
@@ -511,6 +576,7 @@
   const reset = () =>
     act(async () => {
       newDlg.close();
+      playing = false;
       await player?.close();
       player = undefined!;
       await store.clearAll();
@@ -562,15 +628,27 @@
   }
 
   function keys(e: KeyboardEvent) {
-    if (e.repeat || busy || document.querySelector('dialog[open]')) return;
+    if (e.defaultPrevented || busy || document.querySelector('dialog[open]')) return;
+    // Tombol yang dipilih lewat papan ketik tetap ditekan dengan Spasi seperti biasa.
     const onButton = e.target instanceof HTMLButtonElement;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    const key = e.key.toLowerCase();
+    const arrow = { arrowleft: -1, arrowright: 1 }[key];
+    if ((e.ctrlKey || e.metaKey) && key === 'z') {
       if (mode === 'jeda') void undo();
     } else if (e.ctrlKey || e.metaKey || e.altKey) return;
-    else if (e.key.toLowerCase() === 'r') {
-      if (mode === 'merekam') void halt();
-      else if (mode === 'jeda' ? !mark : stream) void start();
-    } else if (e.key === ' ' && mode === 'jeda' && !onButton) toggle();
+    else if (key === 'r' || (key === ' ' && !onButton)) {
+      if (e.repeat) return e.preventDefault();
+      calm(() => {
+        if (mode === 'merekam') void halt();
+        else if (mode === 'siap') stream && void start();
+        else if (mode === 'jeda' && key === ' ') toggle();
+        else if (mode === 'jeda' && !mark) void start();
+      })();
+    } else if (arrow && mode === 'jeda') {
+      const by = arrow * (e.shiftKey ? 0.1 : 1);
+      if (mark) nudge(by);
+      else seek(Math.min(all, Math.max(0, head + by)));
+    }
     else if (e.key === 'Escape' && mark) mark = null;
     else return;
     e.preventDefault();
@@ -578,9 +656,14 @@
 </script>
 
 <svelte:window
+  onclickcapture={(e) => e.detail > 0 && (e.target as Element).closest?.('button')?.blur()}
+  onfocus={() => (focused = true)}
+  onblur={() => (focused = false)}
   onkeydown={keys}
   onbeforeunload={(e) => (mode === 'merekam' || saving) && e.preventDefault()}
 />
+
+<svelte:head><title>{mode === 'merekam' ? `● ${clock(base + elapsed)} RekamCut` : 'RekamCut'}</title></svelte:head>
 
 <main class={{ night: mode === 'merekam' }}>
   {#if mode !== 'merekam'}
@@ -595,13 +678,20 @@
       </span>
       {#if mode === 'jeda'}
         <span class="group">
+          {#if canPresent()}
+            <button class="icon" disabled={busy || !!mark} aria-pressed={!!presenter} aria-label="Presentasi" title="Presentasi: rekam layar dan muka" onclick={present}>{@render screenIcon()}</button>
+          {/if}
           <button class="icon" disabled={busy} aria-label="Kamera & mic" title="Kamera & mic" onclick={openDevices}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a2.8 2.8 0 00-2.8 2.8v4.9a2.8 2.8 0 005.6 0V6.3A2.8 2.8 0 0012 3.5M6 11a6 6 0 0012 0M12 17v3.5M9 20.5h6" /></svg>
           </button>
           <button disabled={busy || !!mark} onclick={() => { player.stop(); playing = false; saveDlg.showModal(); }}>Simpan</button>
         </span>
       {:else if stream}
-        <button onclick={openDevices}>Kamera &amp; mic</button>
+        <span class="group">
+          {#if presenter}<button disabled={busy} onclick={() => unshare()}>Berhenti berbagi</button>
+          {:else if canPresent()}<button disabled={busy} onclick={present}>{@render screenIcon()}Presentasi</button>{/if}
+          <button onclick={openDevices}>Kamera &amp; mic</button>
+        </span>
       {/if}
     </header>
   {/if}
@@ -621,8 +711,9 @@
 
   <div class="stage">
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video bind:this={live} class={{ off: mode === 'jeda' || !stream }} autoplay muted playsinline aria-label="Pratinjau kamera"></video>
+    <video bind:this={live} class={{ off: mode === 'jeda' || !stream || !!presenter }} autoplay muted playsinline aria-label="Pratinjau kamera"></video>
     <canvas bind:this={shot} class={{ off: mode !== 'jeda' }} width="1280" height="720"></canvas>
+    {#if presenter && mode !== 'jeda'}<div class="present" role="img" aria-label="Pratinjau presentasi. Seret muka untuk memindahkannya" {@attach handle(presenter, setLayout)}></div>{/if}
     {#if mode === 'merekam'}
       <div class="pill"><i></i>Merekam <span class="mono">{clock(base + elapsed)}</span></div>
       {#if filling}<div class="pill what">{filling}</div>{/if}
@@ -635,6 +726,7 @@
     {/if}
   </div>
 
+  {#if presenter && mode !== 'jeda'}<LayoutBar {layout} onchange={setLayout} />{/if}
   {#if mode === 'merekam'}
     <div class="bar" aria-hidden="true">
       {#if base > 0}<i style:flex-grow={base}></i>{/if}<i class="on" style:flex-grow={elapsed}></i>
@@ -690,7 +782,20 @@
       {/if}
     {/if}
   </footer>
+  {#if mode === 'merekam' || mode === 'jeda' || (mode === 'siap' && stream)}
+    <p class={['hint', { away: !focused }]}>
+      {#if !focused}Klik jendela ini dulu supaya pintasannya jalan.
+      {:else if mode === 'merekam'}<kbd>Spasi</kbd> jeda
+      {:else if mode === 'siap'}<kbd>Spasi</kbd> mulai merekam
+      {:else if mark}<kbd>←</kbd><kbd>→</kbd> geser batas <kbd>Spasi</kbd> putar <kbd>Esc</kbd> batal
+      {:else}<kbd>←</kbd><kbd>→</kbd> mundur dan maju 1 detik <kbd>Spasi</kbd> putar <kbd>R</kbd> rekam dari sini{/if}
+    </p>
+  {/if}
 </main>
+
+{#snippet screenIcon()}
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5h17v11.5h-17zM9 20h6M12 16.5V20M10.3 8.3l4 2.5-4 2.5z" /></svg>
+{/snippet}
 
 {#snippet step(by: number, name: string, d: string)}
   <button
@@ -739,6 +844,21 @@
     <div class="actions">
       <button disabled={!stream || busy || trial === 'rekam' || trial === 'putar'} onclick={tryMic}>Rekam 3 detik</button>
       <button class="main" onclick={() => deviceDlg.close()}>Selesai</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog bind:this={presentDlg} class="wide" aria-labelledby="d5" onclose={() => { arranging = false; settled(); }}>
+  <div class="stack">
+    <h2 id="d5">Presentasi</h2>
+    {#if presenter && arranging}
+      <div class="present inside" role="img" aria-label="Pratinjau presentasi. Seret muka untuk memindahkannya" {@attach handle(presenter, setLayout)}></div>
+      <LayoutBar {layout} onchange={setLayout} />
+    {/if}
+    <p>Rekaman berikutnya berisi layar dan mukamu.</p>
+    <div class="actions">
+      <button onclick={() => unshare()}>Berhenti berbagi</button>
+      <button class="main" onclick={() => presentDlg.close()}>Selesai</button>
     </div>
   </div>
 </dialog>
@@ -810,12 +930,21 @@
   .play { position: absolute; width: 56px; height: 56px; padding: 0; border: 0; border-radius: 50%; background: rgba(252, 252, 250, .94); color: #292925; }
   .playing { opacity: 0; }
   .stage:hover .playing, .playing:focus-visible { opacity: 1; }
+  .present { position: absolute; inset: 0; display: grid; place-items: center; container-type: size; touch-action: none; }
+  .present :global(canvas) { width: min(100cqw, 177.78cqh); height: auto; border-radius: 14px; }
+  .present.inside { position: static; container-type: normal; }
+  .present.inside :global(canvas) { width: 100%; }
+  .icon[aria-pressed='true'] { background: var(--dark); border-color: var(--dark); color: var(--on-dark); }
   .bar { flex: none; display: flex; gap: 4px; height: 6px; margin-top: 14px; }
   .bar i { flex: 0 1 0; border-radius: 3px; background: var(--border); }
   .bar .on { background: #c97a6a; }
   .bar .rest { background: none; }
   .strip { flex: none; padding-top: 8px; }
   footer { flex: none; min-height: 84px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .hint { display: none; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding-bottom: 14px; font-size: 13px; color: var(--muted); }
+  .hint kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: 500 12px var(--mono); }
+  .hint kbd:not(:first-child):not(kbd + kbd) { margin-left: 10px; }
+  @media (hover: hover) and (min-width: 600px) { .hint { display: flex; } }
   .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--rec-dot); }
   @media (max-width: 599px) {
     main { padding-inline: 16px; }

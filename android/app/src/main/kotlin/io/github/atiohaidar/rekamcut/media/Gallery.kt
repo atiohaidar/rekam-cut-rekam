@@ -37,18 +37,21 @@ object Gallery {
     fun create(context: Context, name: String): GalleryItem =
         if (Build.VERSION.SDK_INT >= 29) create29(context, cleanName(name)) else create26(context, cleanName(name))
 
-    /** Membuang sisa simpanan yang terputus karena aplikasi mati. */
-    fun cleanUp(context: Context) {
-        val left = prefs(context).getString(PENDING, null) ?: return
-        runCatching {
+    /** Membuang sisa simpanan yang terputus karena aplikasi mati. true kalau memang ada yang dibuang. */
+    fun cleanUp(context: Context): Boolean {
+        val left = prefs(context).getString(PENDING, null) ?: return false
+        val gone = runCatching {
             if (left.startsWith("/")) {
                 File(left).delete()
             } else if (Build.VERSION.SDK_INT >= 29) {
                 // Kalau ternyata sudah terbit, biarkan.
-                context.contentResolver.delete(left.toUri(), "${MediaStore.MediaColumns.IS_PENDING}=1", null)
+                context.contentResolver.delete(left.toUri(), "${MediaStore.MediaColumns.IS_PENDING}=1", null) > 0
+            } else {
+                false
             }
-        }
+        }.getOrDefault(false)
         prefs(context).edit(commit = true) { remove(PENDING) }
+        return gone
     }
 
     @RequiresApi(29)

@@ -40,7 +40,9 @@ class AppTest {
     }
 
     @After fun tearDown() {
+        inst.runOnMainSync { io.github.atiohaidar.rekamcut.screen.ScreenTake.service?.finish("") }
         if (::scenario.isInitialized) scenario.close()
+        inst.runOnMainSync { if (Saving.running) Saving.cancel() }
     }
 
     private fun launch() {
@@ -294,6 +296,189 @@ class AppTest {
         assertEquals(Segment("a", 8 * SECOND, 20 * SECOND), model.segments.last())
         assertTrue(model.head < model.total - 11 * SECOND)
         shot("16-diganti")
+    }
+
+    /** Tombol melayang bukan milik Compose, jadi dicari lewat jendela sistem seperti pembaca layar. */
+    private fun tapFloating(name: String) {
+        val ui = inst.uiAutomation
+        ui.serviceInfo = ui.serviceInfo.apply { flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        fun find(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+            if (n == null) return null
+            if (n.text?.toString() == name || n.contentDescription?.toString()?.startsWith(name) == true) return n
+            return (0 until n.childCount).firstNotNullOfOrNull { find(n.getChild(it)) }
+        }
+        val until = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < until) {
+            val node = ui.windows.filter { it.title?.toString() == "RekamCut" || it.root?.packageName == context.packageName }.firstNotNullOfOrNull { find(it.root) }
+            if (node != null && node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return
+            Thread.sleep(200)
+        }
+        photo("gagal-melayang")
+        fail("Tidak ada tombol $name")
+    }
+
+    /** Seperti [shot], tapi tanpa menunggu layar RekamCut karena yang terbuka aplikasi lain. */
+    private fun photo(name: String) {
+        Thread.sleep(900)
+        val dir = File(context.getExternalFilesDir(null), "gambar").apply { mkdirs() }
+        inst.uiAutomation.takeScreenshot()?.let { b -> File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) } }
+    }
+
+    @Test fun presentasiMerekamLayarDanMuka() {
+        val stages = io.github.atiohaidar.rekamcut.screen.ScreenTake
+        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+        shell("appops set ${context.packageName} PROJECT_MEDIA allow")
+        context.getSharedPreferences("presentasi", 0).edit().clear().commit()
+        launch()
+        wait("kamera") { model.mode == Mode.Siap && model.camera.bound }
+        pass(700)
+        ui.onNodeWithContentDescription("Presentasi").performClick()
+        pass(700)
+        shot("20-presentasi")
+        ui.onNodeWithText("Lanjut").performClick()
+        wait("siap") { stages.service != null && model.mode == Mode.Merekam }
+        // Bukan Pengaturan: sejak Android 12 aplikasi itu menyembunyikan semua tampilan melayang.
+        shell("am start -a android.intent.action.VIEW -d content://com.android.contacts/contacts/")
+        Thread.sleep(2500)
+        photo("21-siap-mulai")
+        try {
+            tapFloating("Mulai")
+            wait("merekam layar") { stages.elapsed > 1_500_000 }
+            inst.uiAutomation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
+            Thread.sleep(2000)
+            photo("22-rebah")
+            tapFloating("Mukamu")
+            tapFloating("Muka di pinggir kiri")
+            photo("23-atur")
+            assertEquals("muka pindah ke kiri", 0f, context.getSharedPreferences("presentasi", 0).getFloat("x", 1f))
+            assertEquals(.5f, context.getSharedPreferences("presentasi", 0).getFloat("y", 1f))
+            assertEquals("tidak dijeda saat aplikasi ditinggal", Mode.Merekam, model.mode)
+            tapFloating("Selesai")
+            wait("selesai") { model.mode == Mode.Jeda && !model.busy }
+        } finally {
+            inst.uiAutomation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+        }
+        assertNull(model.notice?.text, model.notice)
+        assertFalse(stages.active)
+        val clip = model.segments.single().clip
+        val file = ProjectStore(context.filesDir).file(clip)
+        file.copyTo(File(context.getExternalFilesDir(null), "gambar/presentasi.mp4"), overwrite = true)
+        android.media.MediaMetadataRetriever().use26 { r ->
+            r.setDataSource(file.path)
+            fun of(k: Int) = r.extractMetadata(k)
+            val w = of(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)!!.toInt()
+            val h = of(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)!!.toInt()
+            val ms = of(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+            Log.i("RekamCut", " UJI presentasi: ${w}x$h $ms ms, suara ${of(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)}")
+            assertTrue("$w x $h", w * 9 == h * 16)
+            assertTrue("$ms", ms > 3_500)
+            assertEquals("yes", of(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
+        }
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        wait("bentuk video") { model.player.aspect > 1.7f }
+        pass(3000)
+        Log.i("RekamCut", " UJI presentasi: bentuk ${model.player.aspect}")
+        shot("24-hasil")
+        main { model.save("Uji presentasi") }
+        wait("tersimpan", 90) { model.notice != null }
+        assertEquals("Tersimpan di galeri.", model.notice!!.text)
+        context.contentResolver.delete(model.notice!!.video!!, null, null)
+
+        // Disisipkan di tengah, lalu dibatalkan sebelum mulai: garis waktunya tidak berubah.
+        val before = model.total
+        main { model.seek(before / 2) }
+        wait("siap lagi") { !model.busy }
+        pass(750)
+        ui.onNodeWithText("Sisipkan").performClick()
+        pass(700)
+        ui.onNodeWithText("Rekam layar").performClick()
+        pass(700)
+        ui.onNodeWithText("Lanjut").performClick()
+        wait("siap kedua") { stages.service != null && model.mode == Mode.Merekam }
+        Thread.sleep(1500)
+        tapFloating("Batal")
+        wait("batal") { model.mode == Mode.Jeda && !model.busy && !stages.active }
+        assertEquals(before, model.total)
+    }
+
+    /** Dua ukuran berbeda, supaya harus dikodekan ulang dan cukup lama untuk ditinggal. */
+    private fun longProject() {
+        val store = ProjectStore(context.filesDir)
+        for ((id, w, h) in listOf(Triple("a", 1280, 720), Triple("b", 640, 480))) {
+            TestClips.make(store.file(id), w, h, 0, 20)
+            io.github.atiohaidar.rekamcut.media.finishTake(store.file(id), store.journal(id))
+        }
+        val segs = listOf("a", "b", "a", "b").map { Segment(it, 0, 20 * SECOND) }
+        store.save(Project(listOf(emptyList(), segs), listOf("a", "b").associateWith { Clip(it, 0, 20 * SECOND, 0, 20 * SECOND, 1, 1) }))
+    }
+
+    private fun shell(command: String) =
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()) }
+
+    @Test fun simpanTetapJalanSaatAplikasiDitutup() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) grant(Manifest.permission.POST_NOTIFICATIONS)
+        longProject()
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.save("Uji latar") }
+        wait("menyimpan") { (Saving.progress ?: 0f) > 0.02f }
+        shot("18-menyimpan")
+
+        // Pindah ke aplikasi lain, lalu layar RekamCut dibuang sama sekali.
+        shell("am start -a android.settings.SETTINGS")
+        scenario.moveToState(Lifecycle.State.CREATED)
+        val at = Saving.progress
+        assertNotNull("masih menyimpan sesudah ditinggal", at)
+        assertTrue("layanan di depan", shell("dumpsys activity services ${context.packageName}").contains("isForeground=true"))
+        scenario.close()
+        Thread.sleep(1500)
+        assertTrue("tetap maju sesudah ditutup", Saving.progress.let { it == null || it > at!! })
+        Log.i("RekamCut", " UJI simpan di latar: $at lalu ${Saving.progress}")
+
+        // Dibuka lagi selagi menyimpan: berkasnya tidak boleh dibersihkan.
+        val still = Saving.running
+        launch()
+        assertTrue("masih menyimpan saat dibuka lagi", still)
+        wait("terbuka lagi") { model.mode == Mode.Jeda }
+        assertNull(model.notice)
+        shot("19-dibuka-lagi")
+        scenario.close()
+        val until = System.currentTimeMillis() + 180_000
+        while (Saving.running && System.currentTimeMillis() < until) Thread.sleep(200)
+        assertFalse("selesai", Saving.running)
+        Thread.sleep(500)
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        assertTrue("pemberitahuan selesai", manager.activeNotifications.any { it.id == SaveService.DONE_ID })
+
+        launch()
+        wait("hasil tampil") { model.notice != null }
+        assertEquals("Tersimpan di galeri.", model.notice!!.text)
+        val uri = model.notice!!.video!!
+        android.media.MediaMetadataRetriever().use26 { r ->
+            r.setDataSource(context, uri)
+            val ms = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+            assertEquals(80_000.0, ms.toDouble(), 300.0)
+        }
+        context.contentResolver.delete(uri, null, null)
+    }
+
+    private fun android.media.MediaMetadataRetriever.use26(work: (android.media.MediaMetadataRetriever) -> Unit) = try {
+        work(this)
+    } finally {
+        release()
+    }
+
+    @Test fun simpanBisaDibatalkan() {
+        longProject()
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.save("Uji batal") }
+        wait("menyimpan") { (Saving.progress ?: 0f) > 0.02f }
+        main { model.cancelSave() }
+        wait("berhenti") { !Saving.running && !model.busy }
+        assertNull(model.notice)
+        assertFalse("tidak ada sisa di galeri", io.github.atiohaidar.rekamcut.media.Gallery.cleanUp(context))
+        assertEquals(4, model.segments.size)
     }
 
     @Test fun mikrofonDipilihDanDiperiksa() {

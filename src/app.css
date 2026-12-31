@@ -46,6 +46,7 @@ dialog {
   width: min(400px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--border); border-radius: 12px;
   background: var(--surface); color: var(--body);
 }
+dialog.wide { width: min(640px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgba(28, 29, 27, .36); }
 dialog form, dialog .stack { display: flex; flex-direction: column; gap: 16px; }
 dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }

@@ -2,6 +2,7 @@ package io.github.atiohaidar.rekamcut
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.StatFs
 import android.provider.OpenableColumns
@@ -27,6 +28,7 @@ import io.github.atiohaidar.rekamcut.data.clock
 import io.github.atiohaidar.rekamcut.data.*
 import io.github.atiohaidar.rekamcut.media.Exporter
 import io.github.atiohaidar.rekamcut.media.Gallery
+import io.github.atiohaidar.rekamcut.screen.ScreenTake
 import io.github.atiohaidar.rekamcut.media.TimelinePlayer
 import io.github.atiohaidar.rekamcut.media.finishTake
 import io.github.atiohaidar.rekamcut.media.measure
@@ -42,6 +44,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -63,7 +66,9 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     val player = TimelinePlayer(app, uriOf)
 
     var mode by mutableStateOf(Mode.Memuat); private set
-    var busy by mutableStateOf(false); private set
+    private var working by mutableStateOf(false)
+    /** Selama menyimpan, rekamannya sedang dibaca, jadi tidak boleh diubah atau dihapus. */
+    val busy get() = working || Saving.running
     var notice by mutableStateOf<Notice?>(null)
     var project by mutableStateOf(Project()); private set
     var head by mutableLongStateOf(0L); private set
@@ -77,7 +82,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     var quiet by mutableStateOf(false); private set
     var secondsLeft by mutableStateOf<Long?>(null); private set
     /** Kemajuan simpan 0..1, null kalau tidak sedang menyimpan. */
-    var saving by mutableStateOf<Float?>(null); private set
+    val saving get() = Saving.progress
     /** Kemajuan impor 0..1. */
     var importing by mutableStateOf<Float?>(null); private set
     val peaks = mutableStateMapOf<String, ByteArray>()
@@ -92,7 +97,6 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     private var finished: CompletableDeferred<VideoRecordEvent.Finalize>? = null
     private var stopping = false
     private var heardAt = 0L
-    private var saveJob: Job? = null
     private var importJob: Job? = null
     private var restJob: Job? = null
     private var waveJob: Job? = null
@@ -108,8 +112,28 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         }
         act(always = { if (mode == Mode.Memuat) mode = Mode.Siap }) { load() }
         viewModelScope.launch {
+            Saving.outcome.collect {
+                if (it == null) return@collect
+                while (mode == Mode.Memuat) delay(30)
+                Saving.outcome.value = null
+                saved(it)
+            }
+        }
+        viewModelScope.launch {
+            ScreenTake.ended.collect {
+                if (it == null) return@collect
+                while (mode == Mode.Memuat) delay(30)
+                halt(it.message)
+                ScreenTake.ended.compareAndSet(it, null)
+            }
+        }
+        viewModelScope.launch {
             while (true) {
                 delay(33)
+                if (ScreenTake.active) {
+                    elapsed = ScreenTake.elapsed
+                    quiet = ScreenTake.quiet
+                }
                 if (player.playing) head = player.time.coerceIn(0, total)
             }
         }
@@ -123,8 +147,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Satu tindakan dalam satu waktu. Kegagalan selalu tampil di layar. */
     private fun act(always: () -> Unit = {}, work: suspend () -> Unit): Job? {
-        if (busy) return null
-        busy = true
+        if (working || Saving.running && mode != Mode.Memuat) return null
+        working = true
         return viewModelScope.launch {
             try {
                 work()
@@ -133,7 +157,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: Throwable) {
                 notice = Notice(explain(e))
             } finally {
-                busy = false
+                working = false
                 always()
                 measureSpace()
             }
@@ -170,9 +194,11 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
 
     private suspend fun load() {
         withContext(Dispatchers.IO) {
-            Gallery.cleanUp(app)
             store.takes.listFiles().orEmpty().filter { it.extension == "impor" }.forEach { it.delete() }
         }
+        // Aplikasi dibuka lagi selagi menyimpan: berkas yang sedang ditulis dan dibaca jangan disentuh.
+        val cut = !Saving.running && withContext(Dispatchers.IO) { Gallery.cleanUp(app) }
+        if (cut) notice = Notice("Penyimpanan tadi terputus. Rekamanmu aman, coba simpan lagi.")
         val saved = try {
             withContext(Dispatchers.IO) { store.load() }
         } catch (_: ProjectStore.Damaged) {
@@ -181,6 +207,12 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             null
         }
         if (saved != null) project = saved
+        // Dibuka lagi di tengah presentasi: filenya masih ditulis, jadi jangan dipulihkan atau dibersihkan.
+        if (ScreenTake.active && project.pending != null) {
+            base = project.pending!!.base.total()
+            mode = Mode.Merekam
+            return fillWaves()
+        }
         dropMissing()
         try {
             finishPending()
@@ -189,7 +221,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             Log.e(TAG, "Pemulihan", e)
         }
         retryBroken()
-        withContext(Dispatchers.IO) { unusedClips(project, store.takeIds()).forEach(store::delete) }
+        if (!Saving.running) withContext(Dispatchers.IO) { unusedClips(project, store.takeIds()).forEach(store::delete) }
         fillWaves()
         settle()
     }
@@ -277,7 +309,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             wakeCamera()
         } else {
             mode = Mode.Jeda
-            player.seek(segments, head)
+            if (!Saving.running) player.seek(segments, head)
             // Kamera tetap siap sebentar supaya Lanjut terasa cepat, lalu dimatikan agar ponsel tidak panas.
             restJob?.cancel()
             restJob = viewModelScope.launch {
@@ -352,15 +384,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         act { start(into) }
     }
 
-    @SuppressLint("MissingPermission") // Diperiksa lewat `allowed`.
-    private suspend fun start(into: Mark) {
-        notice = null
-        restJob?.cancel()
-        player.rest()
-        mics.quiet()
-        val heard = mics.open()
-        waking?.join()
-        if (!camera.bound) camera.bind()
+    /** Mencatat rekaman yang akan masuk ke `into`, supaya bisa dipulihkan kalau aplikasi mati. */
+    private suspend fun open(into: Mark): String {
         val kept = segments.keepBefore(into.a)
         val id = "r-" + UUID.randomUUID()
         commit(project.copy(pending = Pending(id, kept, segments.keepAfter(into.b))))
@@ -370,6 +395,49 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             into.b >= total -> "Merekam ulang dari ${clock(into.a)}"
             else -> "Mengganti ${clock(into.a)}–${clock(into.b)}"
         }
+        return id
+    }
+
+    /** Layar sedang direkam, atau tinggal menunggu tombol Mulai di layar presentasi. */
+    val screen get() = ScreenTake.active
+
+    /** Menyiapkan rekam layar di posisi sekarang. `onReady` dipanggil saat pemakai boleh pindah aplikasi. */
+    fun recordScreen(consent: Intent, wide: Boolean, onReady: () -> Unit) {
+        if (mode != Mode.Siap && mode != Mode.Jeda || !allowed) return
+        act {
+            notice = null
+            restJob?.cancel()
+            player.rest()
+            mics.quiet()
+            val heard = mics.open()
+            waking?.join()
+            camera.unbind()
+            val id = open(target())
+            elapsed = 0
+            quiet = false
+            try {
+                ScreenTake.prepare(app, ScreenTake.Request(consent, store.file(id), wide, mics.chosen?.device))
+            } catch (e: RuntimeException) {
+                commit(project.copy(pending = null))
+                settle(head)
+                throw e
+            }
+            mode = Mode.Merekam
+            if (!heard) mics.chosen?.let { notice = Notice("${it.name} tidak tersambung. Merekam dengan mic lain.") }
+            onReady()
+        }
+    }
+
+    @SuppressLint("MissingPermission") // Diperiksa lewat `allowed`.
+    private suspend fun start(into: Mark) {
+        notice = null
+        restJob?.cancel()
+        player.rest()
+        mics.quiet()
+        val heard = mics.open()
+        waking?.join()
+        if (!camera.bound) camera.bind()
+        val id = open(into)
         elapsed = 0
         quiet = false
         stopping = false
@@ -427,13 +495,17 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     private suspend fun halt(message: String = "") {
         // Kegagalan bisa datang saat tindakan lain belum selesai. Jangan sampai terlewat.
         while (busy) delay(30)
-        if (mode != Mode.Merekam) return
+        if (mode != Mode.Merekam) {
+            if (message.isNotEmpty()) notice = Notice(message)
+            return
+        }
         // Sesudah menyisipkan, posisinya di ujung sisipan, bukan di ujung video.
         val after = behind
         val dropped = project.pending?.let { segments.total() - it.base.total() - it.rest.total() } ?: 0L
         val steps = project.history.size
         act(always = { settle(total - after) }) {
             stopping = true
+            if (ScreenTake.active) withTimeoutOrNull(20_000) { ScreenTake.finish() }
             recording?.stop()
             try {
                 withTimeout(20_000) { finished?.await() }
@@ -457,7 +529,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     fun left() {
         player.pause()
         mics.quiet()
-        if (mode == Mode.Merekam) viewModelScope.launch { halt("Rekaman dijeda karena aplikasi ditinggal.") }
+        if (mode == Mode.Merekam && !screen) viewModelScope.launch { halt("Rekaman dijeda karena aplikasi ditinggal.") }
     }
 
     // ---- Menyunting ----
@@ -596,33 +668,28 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
 
     // ---- Simpan ----
 
+    /** Penyimpanannya jalan di [SaveService], jadi tidak ikut mati bersama layar ini. */
     fun save(name: String) {
-        saveJob = act(always = { saving = null }) {
-            saving = 0f
+        act {
             notice = null
             player.rest()
-            try {
-                val free = withContext(Dispatchers.IO) { StatFs(app.filesDir.path).availableBytes }
-                if (timelineBytes(segments, project.clips) * 11 / 10 + 50_000_000 > free) {
-                    notice = Notice("Ruang tidak cukup untuk menyimpan. Kosongkan ruang, lalu coba lagi.")
-                    return@act
-                }
-                val result = Exporter(app, uriOf).export(segments, name) { saving = it }
-                Log.i(TAG, "Tersimpan: ${result.method}")
-                notice = Notice("Tersimpan di galeri.", result.uri)
-                head = total
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Log.e(TAG, "Simpan", e)
-                notice = Notice("Video gagal disimpan. Rekamanmu tetap aman, coba lagi." + if (Exporter.full(e)) " Penyimpanan penuh." else "")
-            } finally {
+            val free = withContext(Dispatchers.IO) { StatFs(app.filesDir.path).availableBytes }
+            if (timelineBytes(segments, project.clips) * 11 / 10 + 50_000_000 > free) {
+                notice = Notice("Ruang tidak cukup untuk menyimpan. Kosongkan ruang, lalu coba lagi.")
                 player.seek(segments, head)
+                return@act
             }
+            Saving.begin(app, segments, name, uriOf)
         }
     }
 
-    fun cancelSave() = saveJob?.cancel()
+    fun cancelSave() = Saving.cancel()
+
+    private fun saved(result: Saving.Outcome) {
+        if (result.video != null) head = total
+        result.text?.let { notice = Notice(it, result.video) }
+        if (mode == Mode.Jeda) player.seek(segments, head)
+    }
 
     // ---- Gelombang suara ----
 

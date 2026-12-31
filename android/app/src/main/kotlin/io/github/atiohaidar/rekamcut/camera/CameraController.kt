@@ -45,6 +45,7 @@ import androidx.lifecycle.LifecycleOwner
 import io.github.atiohaidar.rekamcut.data.AUDIO_BITRATE
 import io.github.atiohaidar.rekamcut.data.videoBitrate
 import io.github.atiohaidar.rekamcut.media.TakeMuxer
+import io.github.atiohaidar.rekamcut.screen.ScreenTake
 import java.io.File
 import kotlin.math.abs
 
@@ -296,7 +297,8 @@ class CameraController(private val context: Context, private val mic: () -> Audi
     }
 
     fun unbind() {
-        provider?.unbindAll()
+        // Selama presentasi, kameranya dipakai gelembung muka dan yang di sini sudah dilepas.
+        if (!ScreenTake.active) provider?.unbindAll()
         tilt.disable()
         camera = null
         request = null

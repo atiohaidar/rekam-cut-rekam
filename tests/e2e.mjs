@@ -1,4 +1,4 @@
-// Menguji alur penuh dengan kamera tiruan: node tests/e2e.mjs [msedge|chrome|chromium] [folder hasil]
+// Menguji alur penuh dengan kamera tiruan: node tests/e2e.mjs [msedge|chrome|chromium] [folder hasil] [utama|presentasi]
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
 const browser = process.argv[2] ?? 'msedge';
+const part = process.argv[4];
 const out = process.argv[3] ?? mkdtempSync(join(tmpdir(), 'rekamcut-'));
 mkdirSync(out, { recursive: true });
 const server = await preview({ preview: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
@@ -56,6 +57,7 @@ try {
   await page.waitForTimeout(500);
   await shot('1-siap');
 
+  if (part !== 'presentasi') {
   await recordFor('Rekam', 4000);
   await shot('2-merekam');
   await tap('Jeda');
@@ -75,8 +77,8 @@ try {
   ok('cek suara mic');
 
   await knob().press('Home');
-  await knob().press('Shift+ArrowRight');
-  await knob().press('Shift+ArrowRight');
+  await knob().press('ArrowRight');
+  await knob().press('ArrowRight');
   await btn('Rekam ulang dari 00:02').waitFor();
   await page.waitForTimeout(300);
   await shot('3-jeda');
@@ -97,7 +99,7 @@ try {
   ok('putar melewati sambungan');
 
   await tap('Potong');
-  await knob('Akhir bagian').press('ArrowLeft');
+  await knob('Akhir bagian').press('Shift+ArrowLeft');
   await shot('4-tandai');
   await tap(/^Buang/);
   await knob().waitFor();
@@ -121,7 +123,7 @@ try {
 
   // Menyisipkan rekaman baru: yang lama tetap utuh, dan garisnya berhenti di ujung sisipan.
   await knob().press('Home');
-  await knob().press('Shift+ArrowRight');
+  await knob().press('ArrowRight');
   await tap('Sisipkan');
   await shot('5b-sisipkan');
   await recordFor('Rekam sekarang', 2000);
@@ -138,7 +140,7 @@ try {
   // Mengganti bagian dengan video dari perangkat. Hasil simpan tadi dipakai sebagai videonya.
   const imported = join(out, `${browser}.mp4`);
   await knob().press('Home');
-  await knob().press('Shift+ArrowRight');
+  await knob().press('ArrowRight');
   await tap('Potong');
   await btn('Maju sedikit').click();
   near(+(await knob('Awal bagian').getAttribute('aria-valuenow')), 1.1, 0.01, 'geser halus');
@@ -182,7 +184,7 @@ try {
   ok('pulih sesudah halaman mati');
 
   await page.setViewportSize({ width: 390, height: 780 });
-  await knob().press('Shift+ArrowLeft');
+  await knob().press('ArrowLeft');
   await page.waitForTimeout(400);
   await shot('6-hp-jeda');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -234,6 +236,87 @@ try {
   await page.reload();
   await btn('Rekam').waitFor();
   ok('mulai baru');
+  }
+
+  if (part !== 'utama') {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  // Pintasan: mulai, salah ngomong, jeda, mundur, rekam lagi. Semuanya tanpa tetikus.
+  await btn('Kamera & mic').click();
+  await btn('Selesai').click();
+  await page.waitForTimeout(500);
+  await shot('8-pintasan');
+  await page.keyboard.press('Space');
+  await page.getByText(/^Merekam \d/).waitFor();
+  await page.waitForTimeout(4000);
+  await page.keyboard.press('Space');
+  await knob().waitFor();
+  const spoken = await len();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  near(await now(), spoken - 2, 0.05, 'mundur dua detik');
+  await shot('8b-pintasan-jeda');
+  await page.keyboard.press('r');
+  await page.getByText(/^Merekam \d/).waitFor();
+  await page.waitForTimeout(2500);
+  await page.keyboard.press('Space');
+  await knob().waitFor();
+  near(await len(), spoken + 0.4, 0.9, 'dua detik terakhir diganti');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('ArrowLeft');
+  const heard = await now();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(500);
+  assert.ok((await now()) > heard, 'Spasi memutar');
+  ok('merekam ulang hanya dengan pintasan');
+  await btn('Baru').click();
+  await btn('Hapus').click();
+  await btn('Rekam').waitFor();
+
+  // Presentasi: layar tiruan digabung dengan muka, dan tata letaknya berganti saat merekam.
+  await btn('Presentasi').click();
+  await btn('Berhenti berbagi').waitFor();
+  await page.waitForTimeout(800);
+  await shot('9-presentasi');
+  const view = page.getByLabel(/^Pratinjau presentasi/);
+  const corner = () => page.evaluate(() => JSON.parse(localStorage.getItem('presentasi') ?? '{}'));
+  await recordFor('Rekam', 2500);
+  await btn('Muka di samping kiri').click();
+  await page.waitForTimeout(1500);
+  await shot('10-samping');
+  await btn('Muka kanan bawah').click();
+  const area = await view.locator('canvas').boundingBox();
+  const spot = (x, y) => [area.x + area.width * x, area.y + area.height * y];
+  await page.mouse.move(...spot(0.88, 0.8));
+  await page.mouse.down();
+  await page.mouse.move(...spot(0.5, 0.5), { steps: 5 });
+  await page.mouse.up();
+  const l = await corner();
+  assert.ok(l.x > 0.2 && l.x < 0.8 && l.y < 0.8, `muka terseret: ${JSON.stringify(l)}`);
+  await page.mouse.move(...spot(0.2, 0.3));
+  await page.waitForTimeout(1500);
+  await shot('11-penunjuk');
+  await tap('Jeda');
+  await knob().waitFor();
+  const shown = await len();
+  assert.ok(shown > 4.5 && shown < 9, `durasi presentasi ${shown}`);
+  await knob().press('Home');
+  await page.waitForTimeout(600);
+  await shot('12-presentasi-jeda');
+  await tap('Presentasi');
+  await page.waitForTimeout(500);
+  await shot('13-atur');
+  await btn('Tanpa muka').click();
+  await btn('Selesai').click();
+  await recordFor(/^Rekam ulang|^Lanjut/, 1500);
+  await tap('Jeda');
+  await knob().waitFor();
+  await btn('Simpan').click();
+  const [got] = await Promise.all([page.waitForEvent('download'), page.locator('dialog[open]').getByRole('button', { name: 'Simpan' }).click()]);
+  await got.saveAs(join(out, `${browser}-presentasi.mp4`));
+  ok('presentasi direkam, ditata ulang, dan disimpan');
+  }
+
   assert.deepEqual(problems, []);
   ok('tanpa error dan tanpa koneksi keluar');
 } catch (e) {
