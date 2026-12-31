@@ -114,6 +114,8 @@ class Overlay(
 
     fun show() {
         arrange()
+        // Sorotan fokus bawaan Android tampak seperti kotak abu-abu di rekaman.
+        for (v in listOf(face, pointer)) v.defaultFocusHighlightEnabled = false
         windows.addView(face, faceAt)
         windows.addView(pointer, pointerAt)
         windows.addView(panel, panelAt)
@@ -242,7 +244,8 @@ class Overlay(
         ).map { (fx, fy, name) ->
             Spot(context, fx, fy).apply {
                 contentDescription = name
-                setOnClickListener { change { x = fx; y = fy; withFace = true } }
+                defaultFocusHighlightEnabled = false
+                setOnClickListener { move(fx, fy) }
             }
         }.toTypedArray())
         row(
@@ -251,6 +254,13 @@ class Overlay(
             word("Muka", on = withFace) { change { withFace = !withFace } },
             word("Penunjuk", on = withPointer) { change { withPointer = !withPointer } },
         )
+    }
+
+    /** Di luar `apply` milik View, karena di sana x dan y berarti letak tombolnya sendiri. */
+    private fun move(fx: Float, fy: Float) = change {
+        x = fx
+        y = fy
+        withFace = true
     }
 
     private fun change(work: () -> Unit) {
@@ -273,6 +283,7 @@ class Overlay(
 
     private fun word(text: String, main: Boolean = false, on: Boolean = false, click: () -> Unit) = TextView(context).apply {
         this.text = text
+        defaultFocusHighlightEnabled = false
         textSize = if (main) 16f else 14f
         typeface = ResourcesCompat.getFont(context, R.font.nunito_bold)
         gravity = Gravity.CENTER

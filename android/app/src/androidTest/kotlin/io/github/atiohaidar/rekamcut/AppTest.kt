@@ -40,6 +40,7 @@ class AppTest {
     }
 
     @After fun tearDown() {
+        inst.runOnMainSync { io.github.atiohaidar.rekamcut.screen.ScreenTake.service?.finish("") }
         if (::scenario.isInitialized) scenario.close()
         inst.runOnMainSync { if (Saving.running) Saving.cancel() }
     }
@@ -336,7 +337,8 @@ class AppTest {
         shot("20-presentasi")
         ui.onNodeWithText("Lanjut").performClick()
         wait("siap") { stages.service != null && model.mode == Mode.Merekam }
-        shell("am start -a android.settings.SETTINGS")
+        // Bukan Pengaturan: sejak Android 12 aplikasi itu menyembunyikan semua tampilan melayang.
+        shell("am start -a android.intent.action.VIEW -d content://com.android.contacts/contacts/")
         Thread.sleep(2500)
         photo("21-siap-mulai")
         try {
@@ -348,6 +350,8 @@ class AppTest {
             tapFloating("Mukamu")
             tapFloating("Muka di pinggir kiri")
             photo("23-atur")
+            assertEquals("muka pindah ke kiri", 0f, context.getSharedPreferences("presentasi", 0).getFloat("x", 1f))
+            assertEquals(.5f, context.getSharedPreferences("presentasi", 0).getFloat("y", 1f))
             assertEquals("tidak dijeda saat aplikasi ditinggal", Mode.Merekam, model.mode)
             tapFloating("Selesai")
             wait("selesai") { model.mode == Mode.Jeda && !model.busy }
@@ -371,7 +375,9 @@ class AppTest {
             assertEquals("yes", of(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
         }
         scenario.moveToState(Lifecycle.State.RESUMED)
-        pass(1500)
+        wait("bentuk video") { model.player.aspect > 1.7f }
+        pass(3000)
+        Log.i("RekamCut", " UJI presentasi: bentuk ${model.player.aspect}")
         shot("24-hasil")
         main { model.save("Uji presentasi") }
         wait("tersimpan", 90) { model.notice != null }
