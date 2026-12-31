@@ -2,16 +2,27 @@
   import { onMount, tick } from 'svelte';
   import Strip from './Strip.svelte';
   import { clearTemp, exportVideo } from './lib/export.ts';
-  import { buildClip, readPeaks } from './lib/media.ts';
+  import { buildClip, importClip, readPeaks } from './lib/media.ts';
+  import { MicCheck } from './lib/mic.ts';
   import { Player } from './lib/player.ts';
   import { BYTES_PER_SECOND, record, Unsupported, type Recording } from './lib/recorder.ts';
   import * as store from './lib/store.ts';
-  import { clock, keepBefore, remove, total, type Segment } from './lib/timeline.ts';
+  import { clock, keepAfter, keepBefore, remove, replace, total, type Segment } from './lib/timeline.ts';
 
   type Mode = 'memuat' | 'siap' | 'merekam' | 'jeda';
   let mode = $state<Mode>('memuat');
   let busy = $state(false);
   let error = $state('');
+  /** Kabar baik di atas layar, dengan satu tindakan lanjutan. */
+  let notice = $state.raw<{ text: string; undo?: boolean; share?: File; mic?: boolean } | null>(null);
+  /** Yang sedang diisi rekaman ini, supaya jelas bagian mana yang aman. */
+  let filling = $state('');
+  let importing = $state(false);
+  let view = $state.raw({ from: 0, span: 0 });
+  let active = $state<'a' | 'b'>('a');
+  let checking = $state(false);
+  let level = $state(0);
+  let trial = $state<'' | 'rekam' | 'putar' | 'gagal'>('');
   let stream = $state.raw<MediaStream | null>(null);
   let history = $state.raw<Segment[][]>([[]]);
   let head = $state(0);
@@ -40,10 +51,13 @@
   let deviceDlg: HTMLDialogElement;
   let saveDlg: HTMLDialogElement;
   let newDlg: HTMLDialogElement;
+  let fillDlg: HTMLDialogElement;
+  let picker: HTMLInputElement;
+  let mic: MicCheck | null = null;
   let audio: AudioContext;
   let player: Player;
   let rec: Recording | null = null;
-  let pending: store.Project['pending'] = null;
+  let pending = $state.raw<store.Project['pending']>(null);
   let ticker = 0;
   let wake: WakeLockSentinel | null = null;
   let abort: AbortController | null = null;
@@ -51,6 +65,24 @@
   $effect(() => {
     if (live) live.srcObject = stream;
   });
+
+  const NEAR = 15;
+  const dtk = (t: number) => `${t.toFixed(1).replace('.', ',')} dtk`;
+
+  /**
+   * Menahan ketukan sesaat setelah susunan tombol berganti, supaya ketuk ganda tidak kena tombol
+   * lain yang baru muncul di tempat yang sama.
+   */
+  let changed = 0;
+  const settled = () => (changed = performance.now());
+  $effect(() => {
+    void mode;
+    void !!mark;
+    settled();
+  });
+  const calm = (work: () => unknown) => () => {
+    if (performance.now() - changed > 400) void work();
+  };
 
   class Unread extends Error {}
 
@@ -71,6 +103,7 @@
     if (busy) return;
     busy = true;
     error = '';
+    notice = null;
     try {
       await work();
     } catch (e) {
@@ -129,7 +162,43 @@
   });
 
   async function listDevices() {
+    const before = devices.map((d) => d.deviceId);
     devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.deviceId);
+    const fresh = devices.find((d) => d.kind === 'audioinput' && !['default', 'communications'].includes(d.deviceId) && !before.includes(d.deviceId));
+    if (before.length && fresh?.label && !checking && (mode === 'siap' || mode === 'jeda')) notice = { text: `${fresh.label} terpasang.`, mic: true };
+  }
+
+  // Keras suara mic, selama lembar Kamera & mic terbuka.
+  $effect(() => {
+    if (!checking || !stream) return;
+    trial = '';
+    const check = (mic = new MicCheck(audio, stream.getAudioTracks()[0], (n) => (level = n)));
+    return () => {
+      check.close();
+      if (mic === check) mic = null;
+      level = 0;
+    };
+  });
+
+  function openDevices() {
+    notice = null;
+    if (playing) toggle();
+    checking = true;
+    deviceDlg.showModal();
+    if (!stream) void act(openCamera);
+  }
+
+  async function tryMic() {
+    const check = mic;
+    if (!check) return;
+    trial = 'rekam';
+    try {
+      await check.tryOut(3, () => (trial = 'putar'));
+      if (mic === check) trial = '';
+    } catch (e) {
+      console.info('Cek mic:', e);
+      if (mic === check) trial = 'gagal';
+    }
   }
 
   async function openCamera() {
@@ -160,21 +229,29 @@
     await listDevices();
   }
 
-  const start = () =>
+  /** Rentang yang akan diisi: bagian yang ditandai, atau titik posisi sekarang (tidak ada yang dibuang). */
+  const target = () => mark ?? { a: head, b: head };
+
+  /** Tanpa `into`, rekaman mengganti semua yang sesudah posisi sekarang. */
+  const start = (into = { a: head, b: all }) =>
     act(async () => {
       player?.stop();
       playing = false;
       mark = null;
       void audio.resume();
       if (!stream) await openCamera();
-      const kept = keepBefore(segs, head);
+      const kept = keepBefore(segs, into.a);
+      const rest = keepAfter(segs, into.b);
       const clip = crypto.randomUUID();
       void navigator.storage?.persist?.();
-      pending = { clip, base: kept };
+      pending = { clip, base: kept, rest };
       await store.saveProject({ history, pending });
       rec = await record(stream!, clip, (e) => void halt(explain(e) + ' Rekaman sampai sini aman.'));
       base = total(kept);
       elapsed = 0;
+      filling = into.b - into.a <= 0.05 ? (into.a >= all - 0.05 ? '' : 'Menyisipkan · bagian lain aman')
+        : into.b >= all ? `Merekam ulang dari ${clock(into.a)}`
+        : `Mengganti ${clock(into.a)}–${clock(into.b)}`;
       mode = 'merekam';
       watch();
       wake = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? null;
@@ -226,15 +303,18 @@
    * Menyambung rekaman baru. Hening sebelum mulai bicara dan sesudah selesai bicara dirapatkan,
    * tapi ujung yang dipilih sendiri oleh pengguna tidak diubah.
    */
-  function join(kept: Segment[], clip: store.Clip): Segment[] {
+  function join(kept: Segment[], clip: store.Clip, rest: Segment[]): Segment[] {
     const last = kept.at(-1);
-    if (!last) return [{ clip: clip.id, in: clip.start, out: clip.end }];
+    // Kalau ada yang menyusul, hening di ujung sisipan juga dirapatkan.
+    const out = rest.length ? clip.voiceEnd : clip.end;
+    if (!last) return [{ clip: clip.id, in: clip.start, out }, ...rest];
     const before = clips.get(last.clip);
     const natural = before && before.voiceEnd > last.in + 0.1 && Math.abs(last.out - before.end) < 0.06;
     return [
       ...kept.slice(0, -1),
       natural ? { ...last, out: Math.min(last.out, before.voiceEnd) } : last,
-      { clip: clip.id, in: clip.voiceStart, out: clip.end },
+      { clip: clip.id, in: clip.voiceStart, out },
+      ...rest,
     ];
   }
 
@@ -256,7 +336,7 @@
       throw new Unread();
     });
     const next = clip
-      ? [...history, join(p.base, clip)]
+      ? [...history, join(p.base, clip, p.rest ?? [])]
       : history;
     await store.commitClip(p.clip, clip, { history: next, pending: null });
     if (clip) clips.set(clip.id, clip);
@@ -265,8 +345,8 @@
     if (failed) throw failed;
   }
 
-  async function pause() {
-    head = total(history[history.length - 1]);
+  async function pause(at = Infinity) {
+    head = Math.min(at, total(history[history.length - 1]));
     mode = history.length > 1 ? 'jeda' : 'siap';
     await tick();
     // Gambar menyusul. Tombol tidak perlu menunggunya.
@@ -277,14 +357,21 @@
     // Kegagalan bisa datang saat tindakan lain belum selesai. Jangan sampai terlewat.
     while (busy) await new Promise((r) => setTimeout(r, 50));
     if (mode !== 'merekam') return;
+    const rest = total(pending?.rest ?? []);
+    const dropped = all - total(pending?.base ?? []) - rest;
+    const steps = history.length;
     await act(async () => {
       try {
         await finish();
       } finally {
-        await pause();
+        mark = null;
+        // Sesudah menyisipkan, posisinya di ujung sisipan, bukan di ujung video.
+        await pause(total(history[history.length - 1]) - rest);
       }
     });
     if (message) error = message;
+    // Kurang dari sedetik biasanya cuma ujung yang dirapikan.
+    else if (!error && dropped > 1 && history.length > steps) notice = { text: `${dtk(dropped)} yang lama diganti.`, undo: true };
   }
 
   async function show() {
@@ -296,6 +383,7 @@
 
   function seek(t: number) {
     playing = false;
+    if (notice?.undo) notice = null;
     head = t;
     player.seek(segs, t).catch((e) => (error = explain(e)));
   }
@@ -317,10 +405,82 @@
   function startMark() {
     const a = Math.min(head, Math.max(0, all - 3));
     mark = { a, b: Math.min(all, a + 3) };
+    active = 'a';
+    near(a + 1.5);
     seek(a);
   }
 
-  const cut = () =>
+  /** Memperbesar garis waktu di sekitar detik t. */
+  function near(t: number) {
+    if (all > NEAR) view = { from: Math.min(all - NEAR, Math.max(0, t - NEAR / 2)), span: NEAR };
+  }
+
+  /** Menggeser posisi atau batas yang aktif sedikit demi sedikit. */
+  function nudge(by: number) {
+    const at = mark ? mark[active] : head;
+    if (!view.span) near(at);
+    if (!mark) return seek(Math.min(all, Math.max(0, head + by)));
+    setMark(active === 'a'
+      ? { a: Math.min(mark.b - 0.1, Math.max(0, mark.a + by)), b: mark.b }
+      : { a: mark.a, b: Math.max(mark.a + 0.1, Math.min(all, mark.b + by)) });
+  }
+
+  function setMark(m: { a: number; b: number }) {
+    // Gambar mengikuti batas yang digeser.
+    seek(m.a === mark?.a ? Math.max(m.a, m.b - 0.05) : m.a);
+    mark = m;
+  }
+
+  /** Ditahan berarti terus, makin lama makin cepat. */
+  let holding = 0;
+  function hold(e: PointerEvent, by: number) {
+    if (e.button) return;
+    let n = 0;
+    const step = () => {
+      nudge(n++ < 15 ? by : by * 5);
+      holding = window.setTimeout(step, n === 1 ? 450 : 90);
+    };
+    clearTimeout(holding);
+    step();
+  }
+  const release = () => clearTimeout(holding);
+
+  async function pick(e: Event & { currentTarget: HTMLInputElement }) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    const into = target();
+    let after: typeof notice = null;
+    let failed = '';
+    importing = true;
+    await act(async () => {
+      player?.stop();
+      playing = false;
+      const room = await navigator.storage?.estimate?.().catch(() => null);
+      if (room?.quota && file.size + 5e7 > room.quota - (room.usage ?? 0)) return void (failed = 'Ruang tidak cukup untuk video ini.');
+      const clip = await importClip(crypto.randomUUID(), file);
+      if (!clip) return void (failed = 'Video ini tidak bisa dibuka di browser ini.');
+      const fresh = { clip: clip.id, in: clip.start, out: clip.end };
+      const next = [...history, replace(segs, into.a, into.b, fresh)];
+      await store.commitClip(clip.id, clip, { history: next, pending: null });
+      clips.set(clip.id, clip);
+      history = next;
+      mark = null;
+      void fillWaves();
+      if (into.b > into.a) after = { text: `${dtk(into.b - into.a)} yang lama diganti.`, undo: true };
+      await pause(into.a + clip.end - clip.start);
+    });
+    importing = false;
+    if (failed) error = failed;
+    else if (after) notice = after;
+  }
+
+  const cut = async () => {
+    const gone = mark!.b - mark!.a;
+    await dropMark();
+    if (!error) notice = { text: `Dibuang ${dtk(gone)}.`, undo: true };
+  };
+  const dropMark = () =>
     act(async () => {
       const next = [...history, remove(segs, mark!.a, mark!.b)];
       await persist(next);
@@ -345,7 +505,7 @@
         head = 0;
         mode = 'siap';
         if (!stream) await openCamera();
-      } else await pause();
+      } else await pause(head);
     });
 
   const reset = () =>
@@ -368,6 +528,7 @@
     saving = true;
     progress = 0;
     error = '';
+    notice = null;
     abort = new AbortController();
     try {
       const blob = await exportVideo(segs, clips, (n) => (progress = n), abort.signal);
@@ -376,6 +537,8 @@
       Object.assign(document.createElement('a'), { href: url, download: `${file}.mp4` }).click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       saveDlg.close();
+      const share = new File([blob], `${file}.mp4`, { type: 'video/mp4' });
+      notice = { text: 'Tersimpan di unduhan.', share: navigator.canShare?.({ files: [share] }) ? share : undefined };
     } catch (err) {
       if (!abort.signal.aborted) {
         saveDlg.close();
@@ -386,6 +549,11 @@
       saving = false;
     }
   }
+
+  const shareFile = (file: File) =>
+    navigator.share({ files: [file] }).catch((e) => {
+      if (e.name !== 'AbortError') error = 'Tidak bisa dibagikan. Ambil videonya dari unduhan.';
+    });
 
   function changeDevice() {
     localStorage.setItem('kamera', camId);
@@ -417,24 +585,39 @@
 <main class={{ night: mode === 'merekam' }}>
   {#if mode !== 'merekam'}
     <header>
-      <span class="brand">
-        <span class="logo">RekamCut</span>
+      <!-- Baru dan Simpan sengaja berjauhan, karena yang satu menghapus. -->
+      {#if mode === 'jeda'}<button disabled={busy} onclick={() => newDlg.showModal()}>Baru</button>{/if}
+      <span class={['brand', { mid: mode === 'jeda' }]}>
+        {#if mode === 'jeda'}<span class="mono total">Total {clock(all)}</span>{:else}<span class="logo">RekamCut</span>{/if}
         {#if minutes !== null && mode !== 'memuat'}
-          <span class={['left', { low: minutes < 10 }]}>Cukup ±{minutes} menit</span>
+          <span class={['left', { low: minutes < 10 }]}>Sisa ±{minutes} menit</span>
         {/if}
       </span>
       {#if mode === 'jeda'}
         <span class="group">
-          <button disabled={busy} onclick={() => newDlg.showModal()}>Baru</button>
+          <button class="icon" disabled={busy} aria-label="Kamera & mic" title="Kamera & mic" onclick={openDevices}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a2.8 2.8 0 00-2.8 2.8v4.9a2.8 2.8 0 005.6 0V6.3A2.8 2.8 0 0012 3.5M6 11a6 6 0 0012 0M12 17v3.5M9 20.5h6" /></svg>
+          </button>
           <button disabled={busy || !!mark} onclick={() => { player.stop(); playing = false; saveDlg.showModal(); }}>Simpan</button>
         </span>
       {:else if stream}
-        <button onclick={() => deviceDlg.showModal()}>Kamera &amp; mic</button>
+        <button onclick={openDevices}>Kamera &amp; mic</button>
       {/if}
     </header>
   {/if}
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if notice}
+    <div class="notice" role="status">
+      <span>{notice.text}</span>
+      {#if notice.undo}<button onclick={undo}>Urungkan</button>{/if}
+      {#if notice.mic}<button onclick={openDevices}>Cek suara</button>{/if}
+      {#if notice.share}<button onclick={() => shareFile(notice!.share!)}>Bagikan</button>{/if}
+      <button aria-label="Tutup pesan" onclick={() => (notice = null)}>
+        <svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" /></svg>
+      </button>
+    </div>
+  {/if}
 
   <div class="stage">
     <!-- svelte-ignore a11y_media_has_caption -->
@@ -442,6 +625,7 @@
     <canvas bind:this={shot} class={{ off: mode !== 'jeda' }} width="1280" height="720"></canvas>
     {#if mode === 'merekam'}
       <div class="pill"><i></i>Merekam <span class="mono">{clock(base + elapsed)}</span></div>
+      {#if filling}<div class="pill what">{filling}</div>{/if}
       {#if quiet}<div class="pill warn" role="alert">Mic tidak terdengar</div>
       {:else if minutes !== null && minutes < 5}<div class="pill warn" role="alert">Ruang tinggal ±{minutes} menit</div>{/if}
     {:else if mode === 'jeda'}
@@ -454,29 +638,53 @@
   {#if mode === 'merekam'}
     <div class="bar" aria-hidden="true">
       {#if base > 0}<i style:flex-grow={base}></i>{/if}<i class="on" style:flex-grow={elapsed}></i>
-      <i class="rest" style:flex-grow={Math.max(10, (base + elapsed) * 0.25)}></i>
+      {#if pending?.rest?.length}<i style:flex-grow={total(pending.rest)}></i>{:else}<i class="rest" style:flex-grow={Math.max(10, (base + elapsed) * 0.25)}></i>{/if}
     </div>
   {:else if mode === 'jeda'}
-    <div class="strip"><Strip {waves} {segs} {clips} {head} {mark} onhead={seek} onmark={(m) => { seek(m.a === mark?.a ? Math.max(m.a, m.b - 0.05) : m.a); mark = m; }} /></div>
+    <div class="strip">
+      <div class="time">
+        {@render step(-0.1, 'Mundur sedikit', 'M14.5 6L8.5 12L14.5 18')}
+        <div class="at">
+          {#if mark}
+            <span class="mono">{clock(mark.a, true)} – {clock(mark.b, true)}</span><b class="hot">{active === 'a' ? 'Geser awal' : 'Geser akhir'}</b>
+          {:else}
+            <span class="mono">{clock(head, true)}</span>{#if atEnd}<b>Geser garis untuk mengubah</b>{/if}
+          {/if}
+        </div>
+        {@render step(0.1, 'Maju sedikit', 'M9.5 6L15.5 12L9.5 18')}
+        {#if all > NEAR}
+          <button class="icon" aria-label={view.span ? 'Lihat semua' : 'Perbesar garis waktu'} onclick={() => (view.span ? (view = { from: 0, span: 0 }) : near(mark ? mark[active] : head))}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d={`M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13M15.3 15.3L20 20M7.5 10.5h6${view.span ? '' : 'M10.5 7.5v6'}`} /></svg>
+          </button>
+        {/if}
+      </div>
+      <Strip {waves} {segs} {clips} {head} {mark} bind:view bind:active onhead={seek} onmark={setMark} />
+      <div class="edit">
+        {#if mark}
+          <button onclick={calm(() => (mark = null))}>Batal</button>
+          <button disabled={busy} onclick={calm(() => fillDlg.showModal())}>Ganti</button>
+        {:else}
+          <button disabled={busy || history.length < 2} onclick={calm(undo)}>Urungkan</button>
+          <button disabled={busy} onclick={calm(() => fillDlg.showModal())}>Sisipkan</button>
+          <button disabled={busy} onclick={calm(startMark)}>Potong</button>
+        {/if}
+      </div>
+    </div>
   {/if}
 
   <footer>
     {#if mode === 'merekam'}
-      <button class="main" disabled={busy} onclick={() => halt()}>
+      <button class="main" disabled={busy} onclick={calm(() => halt())}>
         <svg width="12" height="14" aria-hidden="true"><path d="M1 1h3.5v12H1zM7.5 1H11v12H7.5z" fill="currentColor" /></svg>{busy ? 'Menyiapkan…' : 'Jeda'}
       </button>
     {:else if mode === 'jeda' && mark}
-      <button onclick={() => (mark = null)}>Batal</button>
-      <button class="main" disabled={busy} onclick={cut}>Buang {(mark.b - mark.a).toFixed(1).replace('.', ',')} dtk</button>
+      <button class="danger wideBtn" disabled={busy} onclick={calm(cut)}>Buang {dtk(mark.b - mark.a)}</button>
     {:else if mode === 'jeda'}
-      <button disabled={busy} onclick={undo} aria-label="Urungkan">
-        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3L2.5 6.5 6 10M3 6.5h7.5a4.5 4.5 0 010 9H7" /></svg><span class="wide">Urungkan</span>
-      </button>
-      <button class="main" disabled={busy} onclick={start}><i class="dot"></i>Lanjut{atEnd ? '' : ` dari ${clock(head)}`}</button>
-      <button disabled={busy} onclick={startMark}>Tandai</button>
+      <button class="main wideBtn" disabled={busy} onclick={calm(() => start())}><i class="dot"></i>{importing ? 'Mengambil video…' : atEnd ? 'Lanjut' : `Rekam ulang dari ${clock(head)}`}</button>
     {:else if mode === 'siap'}
+      <button disabled={busy} onclick={() => picker.click()}>{importing ? 'Mengambil video…' : 'Ambil video'}</button>
       {#if stream}
-        <button class="main" disabled={busy} onclick={start}><i class="dot"></i>Rekam</button>
+        <button class="main" disabled={busy} onclick={() => start()}><i class="dot"></i>Rekam</button>
       {:else}
         <button class="main" disabled={busy} onclick={() => act(openCamera)}>Nyalakan kamera</button>
       {/if}
@@ -484,7 +692,31 @@
   </footer>
 </main>
 
-<dialog bind:this={deviceDlg} aria-labelledby="d1">
+{#snippet step(by: number, name: string, d: string)}
+  <button
+    class="icon" aria-label={name} onpointerdown={(e) => hold(e, by)} onpointerup={release} onpointerleave={release} onpointercancel={release}
+    oncontextmenu={(e) => e.preventDefault()} onclick={(e) => e.detail === 0 && nudge(by)}
+  >
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
+  </button>
+{/snippet}
+
+<input bind:this={picker} class="picker" type="file" accept="video/*" aria-label="Video dari perangkat" tabindex="-1" onchange={pick} />
+
+<dialog bind:this={fillDlg} aria-labelledby="d4" onclose={settled}>
+  <div class="stack">
+    <h2 id="d4">{mark ? 'Ganti bagian ini' : atEnd ? 'Tambah di akhir' : `Sisipkan di ${clock(head)}`}</h2>
+    <p>
+      {#if mark}{clock(mark.a, true)} – {clock(mark.b, true)} diganti, gambar dan suaranya. Penggantinya boleh lebih panjang atau pendek.
+      {:else}Tidak ada yang dibuang.{/if}
+    </p>
+    <button class="main" onclick={() => { fillDlg.close(); void start(target()); }}><i class="dot"></i>Rekam sekarang</button>
+    <button onclick={() => { fillDlg.close(); picker.click(); }}>Ambil dari perangkat</button>
+    <button onclick={() => fillDlg.close()}>Batal</button>
+  </div>
+</dialog>
+
+<dialog bind:this={deviceDlg} aria-labelledby="d1" onclose={() => { checking = false; settled(); }}>
   <div class="stack">
     <h2 id="d1">Kamera &amp; mic</h2>
     {#each [['videoinput', 'Kamera'], ['audioinput', 'Mic']] as [kind, title] (kind)}
@@ -500,19 +732,26 @@
         </select>
       </label>
     {/each}
-    <div class="actions"><button class="main" onclick={() => deviceDlg.close()}>Selesai</button></div>
+    <div class="meter" role="meter" aria-label="Keras suara mic" aria-valuemin="0" aria-valuemax="1" aria-valuenow={level}><i style:width={`${level * 100}%`}></i></div>
+    <p aria-live="polite">
+      {trial === 'gagal' ? 'Mic ini tidak bisa dicek. Pilih yang lain.' : trial === 'rekam' ? 'Bicara sekarang…' : trial === 'putar' ? 'Ini suaramu.' : 'Coba bicara. Garisnya harus bergerak.'}
+    </p>
+    <div class="actions">
+      <button disabled={!stream || busy || trial === 'rekam' || trial === 'putar'} onclick={tryMic}>Rekam 3 detik</button>
+      <button class="main" onclick={() => deviceDlg.close()}>Selesai</button>
+    </div>
   </div>
 </dialog>
 
-<dialog bind:this={saveDlg} aria-labelledby="d2" onclose={() => abort?.abort()}>
+<dialog bind:this={saveDlg} aria-labelledby="d2" onclose={() => { abort?.abort(); settled(); }}>
   <form onsubmit={save}>
     <h2 id="d2">Simpan video</h2>
     {#if saving}
       <progress max="1" value={progress} aria-label="Menyimpan"></progress>
       <span class="mono">{Math.round(progress * 100)}%</span>
     {:else}
-      <label>Nama<input bind:value={name} placeholder="Rekaman" maxlength="80" autocomplete="off" /></label>
-      <span class="mono">{clock(all)}</span>
+      <label>Nama (boleh kosong)<input bind:value={name} placeholder="Rekaman" maxlength="80" autocomplete="off" /></label>
+      <span>Seluruh video, {clock(all)}, masuk ke unduhan.</span>
     {/if}
     <div class="actions">
       <button type="button" onclick={() => saveDlg.close()}>Batal</button>
@@ -541,6 +780,24 @@
   .left { font: 500 13px var(--mono); color: var(--muted); }
   .low { padding: 2px 8px; border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
   .error { flex: none; margin: 0 auto 12px; padding: 10px 14px; border-radius: 10px; background: var(--rec-bg); color: var(--rec-ink); }
+  .notice { flex: none; display: flex; align-items: center; gap: 4px; margin: 0 auto 12px; padding-left: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
+  .notice span { flex: 1; }
+  .notice button { border: 0; background: none; padding: 0 12px; }
+  .mid { flex: 1; justify-content: center; }
+  .total { color: var(--text); }
+  .icon { width: 44px; padding: 0; }
+  .time { display: flex; align-items: center; gap: 8px; width: min(100%, 460px); margin: 0 auto; }
+  .time .icon { touch-action: none; }
+  .at { flex: 1; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--text); line-height: 1.4; }
+  .at b { font: 700 13px/1.4 var(--display); color: var(--muted); }
+  .at .hot { color: var(--danger); }
+  .edit { display: flex; gap: 8px; width: min(100%, 460px); margin: 14px auto 0; }
+  .edit button { flex: 1; padding: 0 4px; }
+  .wideBtn { width: min(100%, 460px); min-height: 48px; }
+  .pill.what { top: 54px; background: rgba(28, 29, 27, .65); color: #f4f4f0; font-size: 13px; }
+  .picker { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .meter { height: 12px; border-radius: 6px; background: var(--bg-2); overflow: hidden; }
+  .meter i { display: block; height: 100%; border-radius: 6px; background: var(--text); }
   .night { padding-top: 24px; }
   .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
   video, canvas { grid-area: 1 / 1; max-width: 100%; max-height: 100%; min-height: 0; border-radius: 12px; background: var(--bg-2); }
@@ -558,7 +815,7 @@
   .bar .on { background: #c97a6a; }
   .bar .rest { background: none; }
   .strip { flex: none; padding-top: 8px; }
-  footer { flex: none; min-height: 96px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  footer { flex: none; min-height: 84px; display: flex; align-items: center; justify-content: center; gap: 12px; }
   .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--rec-dot); }
   @media (max-width: 599px) {
     main { padding-inline: 16px; }
@@ -566,7 +823,11 @@
     footer { gap: 8px; }
     footer .main { flex: 1; padding: 0 12px; }
     footer button { min-height: 48px; }
-    .wide { display: none; }
+    .icon, .edit button { min-height: 48px; }
+    .icon { width: 48px; }
+    .mid { align-items: center; }
+    .mid .left:not(.low) { display: none; }
+    header { gap: 8px; }
     .brand { flex-direction: column; gap: 0; }
     .logo { line-height: 1.3; }
     .left { font-size: 12px; }

@@ -2,7 +2,7 @@
   --bg: #f4f4f0; --surface: #fcfcfa; --bg-2: #e9e9e4; --border: #dadad3;
   --text: #292925; --body: #555650; --muted: #6b6b64;
   --dark: #1c1d1b; --on-dark: #f4f4f0; --wave: #8d8d84;
-  --rec: #9e4a3b; --rec-bg: #f3dfda; --rec-ink: #7a3527; --rec-dot: #d98a7a;
+  --rec: #9e4a3b; --rec-bg: #f3dfda; --rec-ink: #7a3527; --rec-dot: #d98a7a; --danger: #7a3527;
   --warn-bg: #f3e9cf; --warn-ink: #6b4f17;
   --display: 'Nunito Variable', sans-serif; --sans: 'Inter Variable', sans-serif;
   --mono: 'IBM Plex Mono', monospace;
@@ -12,7 +12,7 @@
   :root {
     --bg: #1a1b19; --surface: #222320; --bg-2: #2b2c29; --border: #3a3b37;
     --text: #e6e4dc; --body: #c4c2b9; --muted: #9a988f;
-    --dark: #e6e4dc; --on-dark: #1c1d1b; --rec-dot: #9e4a3b;
+    --dark: #e6e4dc; --on-dark: #1c1d1b; --rec-dot: #9e4a3b; --danger: #e3a698;
     color-scheme: dark;
   }
 }
@@ -34,8 +34,7 @@ button {
 button:hover:not(:disabled) { border-color: var(--muted); }
 button:disabled { opacity: .45; cursor: default; }
 button.main { background: var(--dark); border-color: var(--dark); color: var(--on-dark); padding: 0 26px; min-height: 48px; }
-button.danger { color: var(--rec-ink); }
-@media (prefers-color-scheme: dark) { button.danger { color: #e3a698; } }
+button.danger { color: var(--danger); }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .mono { font: 500 14px var(--mono); }
 label { display: block; font: 700 13px var(--display); color: var(--text); }

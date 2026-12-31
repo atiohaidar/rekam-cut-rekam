@@ -31,6 +31,8 @@ export async function exportVideo(
   onProgress: (n: number) => void,
   signal: AbortSignal,
 ): Promise<Blob> {
+  // Susunan gambar video dari luar tidak tentu, jadi tidak disalin begitu saja.
+  if (segs.some((s) => clips.get(s.clip)!.imported)) return write(segs, clips, onProgress, signal, null);
   try {
     const plan = await planCopy(segs, clips, signal);
     try {
@@ -53,10 +55,13 @@ async function write(
   signal: AbortSignal,
   plan: CopyPlan | null,
 ): Promise<Blob> {
-  const first = await openClip(clips.get(segs[0].clip)!.blob);
+  // Bingkainya ikut rekaman sendiri. Video dari luar yang bentuknya beda menyesuaikan.
+  const main = segs.find((s) => !clips.get(s.clip)!.imported) ?? segs[0];
+  const first = await openClip(clips.get(main.clip)!.blob);
   let size = { width: 1280, height: 720 };
   for await (const { canvas } of first.video.canvases()) {
-    size = { width: canvas.width & ~1, height: canvas.height & ~1 };
+    const shrink = Math.min(1, 1920 / Math.max(canvas.width, canvas.height));
+    size = { width: Math.round(canvas.width * shrink) & ~1, height: Math.round(canvas.height * shrink) & ~1 };
     break;
   }
   first.close();

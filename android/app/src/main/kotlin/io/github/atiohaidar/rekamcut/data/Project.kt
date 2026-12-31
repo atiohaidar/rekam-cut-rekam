@@ -22,7 +22,12 @@ data class Clip(
 )
 
 /** Rekaman yang sedang berjalan. Dipakai untuk pemulihan kalau aplikasi mati. */
-data class Pending(val clip: String, val base: List<Segment>)
+data class Pending(
+    val clip: String,
+    val base: List<Segment>,
+    /** Yang menyusul sesudah rekaman ini. Kosong kalau tidak sedang menyisipkan. */
+    val rest: List<Segment> = emptyList(),
+)
 
 data class Project(
     val history: List<List<Segment>> = listOf(emptyList()),
@@ -35,7 +40,7 @@ data class Project(
     val referenced: Set<String>
         get() = buildSet {
             history.forEach { h -> h.forEach { add(it.clip) } }
-            pending?.let { p -> add(p.clip); p.base.forEach { add(it.clip) } }
+            pending?.let { p -> add(p.clip); (p.base + p.rest).forEach { add(it.clip) } }
         }
 }
 
@@ -52,6 +57,16 @@ fun join(kept: List<Segment>, clips: Map<String, Clip>, clip: Clip): List<Segmen
     return kept.dropLast(1) + tail + Segment(clip.id, clip.voiceStart, clip.end)
 }
 
+/** Garis waktu sesudah rekaman tertunda selesai: menyambung di ujung, atau menyisip di tengah. */
+fun Pending.finish(clips: Map<String, Clip>, clip: Clip): List<Segment> {
+    val joined = join(base, clips, clip)
+    if (rest.isEmpty()) return joined
+    // Sesudahnya langsung ada gambar lagi, jadi hening di ujung rekaman ikut dirapatkan.
+    val new = joined.last()
+    val end = if (clip.voiceEnd > new.start + 100_000) minOf(new.end, clip.voiceEnd) else new.end
+    return joined.dropLast(1) + new.copy(end = end) + rest
+}
+
 /** Rekaman yang aman dihapus: tidak dipakai garis waktu, urungkan, maupun rekaman tertunda. */
 fun unusedClips(project: Project, files: Set<String>): Set<String> =
     files - project.referenced - project.broken
@@ -66,7 +81,7 @@ object ProjectJson {
                 .put("bytes", c.bytes).put("created", c.created)
         }))
         .put("broken", JSONArray(p.broken))
-        .apply { p.pending?.let { put("pending", JSONObject().put("clip", it.clip).put("base", segments(it.base))) } }
+        .apply { p.pending?.let { put("pending", JSONObject().put("clip", it.clip).put("base", segments(it.base)).put("rest", segments(it.rest))) } }
         .toString()
 
     @Throws(JSONException::class)
@@ -81,9 +96,11 @@ object ProjectJson {
             )
         }.associateBy { it.id }
         val broken = o.getJSONArray("broken").let { a -> List(a.length()) { a.getString(it) } }.toSet()
-        val pending = o.optJSONObject("pending")?.let { Pending(it.getString("clip"), segments(it.getJSONArray("base"))) }
+        val pending = o.optJSONObject("pending")?.let {
+            Pending(it.getString("clip"), segments(it.getJSONArray("base")), it.optJSONArray("rest")?.let(::segments).orEmpty())
+        }
         val project = Project(history, clips, pending, broken)
-        val known = history.flatten() + pending?.base.orEmpty()
+        val known = history.flatten() + pending?.let { it.base + it.rest }.orEmpty()
         if (known.any { it.clip !in clips }) throw JSONException("Klip tidak dikenal")
         return project
     }

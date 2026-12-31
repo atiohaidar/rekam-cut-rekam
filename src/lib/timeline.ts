@@ -22,10 +22,16 @@ export function slice(segs: Segment[], a: number, b: number): Segment[] {
 
 export const keepBefore = (segs: Segment[], t: number) => slice(segs, 0, t);
 
-export const remove = (segs: Segment[], a: number, b: number) => [
-  ...slice(segs, 0, a),
-  ...slice(segs, b, Infinity),
+export const keepAfter = (segs: Segment[], t: number) => slice(segs, t, Infinity);
+
+/** Mengganti a..b. Kalau a sama dengan b, berarti menyisipkan tanpa membuang apa pun. */
+export const replace = (segs: Segment[], a: number, b: number, ...fresh: Segment[]) => [
+  ...keepBefore(segs, a),
+  ...fresh,
+  ...keepAfter(segs, b),
 ];
+
+export const remove = (segs: Segment[], a: number, b: number) => replace(segs, a, b);
 
 /** Segmen dan detik sumber untuk posisi t. */
 export function locate(segs: Segment[], t: number) {

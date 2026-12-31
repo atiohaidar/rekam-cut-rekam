@@ -7,6 +7,8 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Untuk membuka mic Bluetooth. Tidak pernah ditanyakan ke pemakai. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Hanya Android 8 dan 9: di sana folder galeri baru bisa ditulis kalau izin baca dan tulis diberikan. -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"

@@ -40,11 +40,30 @@ class TimelineTest {
 
     @Test fun `impor disisipkan tanpa membuang apa pun`() {
         val new = seg("c", 1.0, 3.0)
-        assertEquals(segs + new, segs.insert(us(15.0), new))
-        assertEquals(listOf(new) + segs, segs.insert(0, new))
-        val mid = segs.insert(us(4.0), new)
+        assertEquals(segs + new, segs.replace(us(15.0), us(15.0), new))
+        assertEquals(listOf(new) + segs, segs.replace(0, 0, new))
+        val mid = segs.replace(us(4.0), us(4.0), new)
         assertEquals(listOf(seg("a", 0.0, 4.0), new, seg("a", 4.0, 10.0), segs[1]), mid)
         assertEquals(segs.total() + new.length, mid.total())
+    }
+
+    @Test fun `bagian yang ditandai diganti, sisanya tetap`() {
+        val new = seg("c", 1.0, 3.0)
+        assertEquals(listOf(seg("a", 0.0, 8.0), new, seg("b", 4.0, 7.0)), segs.replace(us(8.0), us(12.0), new))
+        assertEquals(listOf(new), segs.replace(0, segs.total(), new))
+    }
+
+    @Test fun `rekaman sisipan masuk di tengah dan sisanya tetap utuh`() {
+        val a = Clip("a", 0, us(10.0), 0, us(9.5), 1, 0)
+        val b = Clip("b", 0, us(5.0), us(1.0), us(4.0), 1, 0)
+        val clips = mapOf("a" to a)
+        val line = listOf(seg("a", 0.0, 10.0))
+        val mid = Pending("b", line.keepBefore(us(6.0)), line.keepAfter(us(6.0)))
+        assertEquals(listOf(seg("a", 0.0, 6.0), seg("b", 1.0, 4.0), seg("a", 6.0, 10.0)), mid.finish(clips, b))
+        val front = Pending("b", line.keepBefore(0), line.keepAfter(0))
+        assertEquals(listOf(seg("b", 0.0, 4.0), line[0]), front.finish(clips, b))
+        // Tanpa sisa sama dengan menyambung biasa.
+        assertEquals(join(line, clips, b), Pending("b", line).finish(clips, b))
     }
 
     @Test fun `hening di sambungan dirapatkan, ujung pilihan sendiri tidak`() {

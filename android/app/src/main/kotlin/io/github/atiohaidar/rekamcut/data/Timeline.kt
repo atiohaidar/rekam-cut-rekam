@@ -34,10 +34,12 @@ fun List<Segment>.slice(a: Long, b: Long): List<Segment> {
 
 fun List<Segment>.keepBefore(t: Long) = slice(0, t)
 
+fun List<Segment>.keepAfter(t: Long) = slice(t, Long.MAX_VALUE)
+
 fun List<Segment>.remove(a: Long, b: Long) = slice(0, a) + slice(b, Long.MAX_VALUE)
 
-/** Menyisipkan tanpa membuang apa pun. */
-fun List<Segment>.insert(t: Long, new: Segment) = slice(0, t) + new + slice(t, Long.MAX_VALUE)
+/** Mengganti a..b. Kalau a sama dengan b, berarti menyisipkan tanpa membuang apa pun. */
+fun List<Segment>.replace(a: Long, b: Long, new: Segment) = keepBefore(a) + new + keepAfter(b)
 
 /** Potongan dan waktu sumber untuk posisi t. */
 fun List<Segment>.locate(t: Long): Spot? {

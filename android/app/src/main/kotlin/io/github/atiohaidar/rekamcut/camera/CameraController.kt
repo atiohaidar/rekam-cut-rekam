@@ -3,6 +3,8 @@ package io.github.atiohaidar.rekamcut.camera
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioRecord
 import android.media.MediaFormat
 import android.util.Log
 import android.util.Range
@@ -61,13 +63,16 @@ class Lens(val info: CameraInfo, val ratio: Float, val shown: Float) {
 class NoCamera : Exception()
 
 /** Kamera depan-belakang, lensa, fokus, senter, dan perekamnya. Semua dipanggil dari utas utama. */
-class CameraController(private val context: Context) {
+class CameraController(private val context: Context, private val mic: () -> AudioDeviceInfo?) {
     private val prefs = context.getSharedPreferences("kamera", Context.MODE_PRIVATE)
     private var provider: ProcessCameraProvider? = null
     private var owner: LifecycleOwner? = null
     private var camera: Camera? = null
     private var capture: VideoCapture<Recorder>? = null
     private var infos: List<CameraInfo> = emptyList()
+
+    /** Perekam suara yang terakhir dibuka, untuk memastikan mic pilihan benar-benar terpakai. */
+    var hearing: AudioRecord? = null; private set
 
     var request by mutableStateOf<SurfaceRequest?>(null); private set
     var bound by mutableStateOf(false); private set
@@ -194,6 +199,7 @@ class CameraController(private val context: Context) {
                 .setTargetVideoEncodingBitRate(videoBitrate(s.width, s.height, f))
                 .setMuxerFactory { TakeMuxer() }
                 .build()
+            recorder.useMic(mic) { hearing = it }
             return VideoCapture.Builder(recorder).setTargetRotation(rotation).build()
         }
 

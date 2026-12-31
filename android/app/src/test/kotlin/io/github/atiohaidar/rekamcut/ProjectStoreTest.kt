@@ -26,6 +26,22 @@ class ProjectStoreTest {
         assertEquals(project, ProjectStore(folder.root).load())
     }
 
+    @Test fun `sisa sesudah sisipan ikut tersimpan dan tidak dianggap sampah`() {
+        val now = project.copy(history = listOf(emptyList(), a), pending = Pending("c", a, listOf(Segment("b", 20, SECOND))))
+        store.save(now)
+        assertEquals(now, store.load())
+        assertEquals(emptySet<String>(), unusedClips(now, setOf("a", "b", "c")))
+    }
+
+    @Test fun `catatan dari versi sebelum ada sisipan tetap terbaca`() {
+        store.save(project)
+        val f = File(folder.root, "proyek.json")
+        val o = org.json.JSONObject(f.readText())
+        assertNotNull(o.getJSONObject("pending").remove("rest"))
+        f.writeText(o.toString())
+        assertEquals(project, store.load())
+    }
+
     @Test fun `berkas utama rusak, cadangan dipakai`() {
         store.save(project.copy(history = listOf(emptyList(), a)))
         store.save(project)

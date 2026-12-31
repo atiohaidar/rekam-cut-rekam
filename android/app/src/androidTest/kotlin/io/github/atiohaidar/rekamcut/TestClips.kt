@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.atiohaidar.rekamcut.media.TakeMuxer
@@ -49,6 +50,8 @@ object TestClips {
         })
         val frames = seconds * 30
         video.run(frames) { codec, slot, i ->
+            // Pengode emulator Android 8 mengabaikan jarak gambar kunci, jadi diminta satu tiap detik.
+            if (i % 30 == 0) codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
             val image = codec.getInputImage(slot)!!
             val bar = (i % 60) * width / 60
             for ((p, plane) in image.planes.withIndex()) {

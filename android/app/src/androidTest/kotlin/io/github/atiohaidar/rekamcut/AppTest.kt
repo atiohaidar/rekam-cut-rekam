@@ -7,6 +7,8 @@ import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
@@ -104,7 +106,8 @@ class AppTest {
         main { model.seek(2 * SECOND) }
         ui.waitForIdle()
         shot("4-lanjut-dari")
-        ui.onNodeWithText("Lanjut dari 00:02").assertIsDisplayed().performClick()
+        pass(750)
+        ui.onNodeWithText("Rekam ulang dari 00:02").assertIsDisplayed().performClick()
         recordFor(3000)
         pause()
         assertEquals(2, model.segments.size)
@@ -113,13 +116,16 @@ class AppTest {
 
         // Tandai lalu buang.
         main { model.seek(SECOND) }
-        ui.onNodeWithText("Tandai").performClick()
+        pass(750)
+        ui.onNodeWithText("Potong").performClick()
         main { model.setMark(Mark(SECOND, 2_500_000), false) }
         ui.waitForIdle()
         shot("5-tandai")
+        pass(750)
         ui.onNodeWithText("Buang 1,5 dtk").performClick()
         wait("terbuang") { model.total == joined - 1_500_000 && !model.busy }
-        ui.onNodeWithContentDescription("Urungkan").performClick()
+        pass(750)
+        ui.onAllNodesWithText("Urungkan").onLast().performClick()
         wait("diurungkan") { model.total == joined && !model.busy }
 
         // Putar melintasi sambungan.
@@ -136,12 +142,55 @@ class AppTest {
         main { model.save("Uji kamera") }
         wait("tersimpan", 90) { model.saving == null && model.notice != null }
         assertNotNull(model.notice!!.text, model.notice!!.video)
+        ui.waitForIdle()
         shot("7-tersimpan")
+        pass(1500)
+        shot("7b-tersimpan-nanti")
         // Disimpan bersama gambar layar supaya bisa diperiksa di luar emulator.
         val out = File(context.getExternalFilesDir(null), "gambar")
         ProjectStore(context.filesDir).file(model.segments[0].clip).copyTo(File(out, "rekaman.mp4"), overwrite = true)
         context.contentResolver.openInputStream(model.notice!!.video!!)!!.use { i -> File(out, "hasil.mp4").outputStream().use { i.copyTo(it) } }
         context.contentResolver.delete(model.notice!!.video!!, null, null)
+    }
+
+    @Test fun sisipkanDiTengah() {
+        val store = ProjectStore(context.filesDir)
+        TestClips.make(store.file("a"), 320, 240, 90, 4)
+        io.github.atiohaidar.rekamcut.media.finishTake(store.file("a"), store.journal("a"))
+        val old = listOf(Segment("a", 0, 4 * SECOND))
+        store.save(Project(listOf(emptyList(), old), mapOf("a" to Clip("a", 0, 4 * SECOND, 0, 4 * SECOND, 1, 1))))
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.seek(SECOND) }
+        shot("9-sisipkan")
+        pass(750)
+        ui.onNodeWithText("Sisipkan").performClick()
+        shot("9b-pilihan")
+        ui.onNodeWithText("Rekam sekarang").performClick()
+        recordFor(1500)
+        assertEquals(3 * SECOND, model.behind)
+        shot("10-menyisipkan")
+        // Ganti kamera di tengah sisipan tidak boleh membuang sisanya.
+        val flips = model.camera.canFlip
+        if (flips) {
+            val front = model.camera.front
+            main { model.flip() }
+            wait("kamera lain") { model.camera.front != front && model.mode == Mode.Merekam && !model.busy }
+            recordFor(1000)
+        }
+        pause()
+        val now = model.segments
+        assertEquals(if (flips) 4 else 3, now.size)
+        assertEquals(Segment("a", 0, SECOND), now.first())
+        assertEquals(Segment("a", SECOND, 4 * SECOND), now.last())
+        assertEquals(model.total - 3 * SECOND, model.head)
+        shot("11-tersisip")
+        repeat(now.size - 2) {
+            pass(750)
+            ui.onAllNodesWithText("Urungkan").onLast().performClick()
+            wait("diurungkan") { !model.busy && model.segments.size == now.size - 1 - it || model.segments == old }
+        }
+        wait("kembali utuh") { !model.busy && model.segments == old }
     }
 
     @Test fun ditinggalSaatMerekamTetapAman() {
@@ -193,6 +242,85 @@ class AppTest {
         assertTrue(store.file("rusak").exists())
         assertFalse(store.file("sampah").exists())
         assertFalse(store.journal("b").exists())
+    }
+
+    @Test fun bagianDigantiDariGaleriLaluRekaman() {
+        val store = ProjectStore(context.filesDir)
+        TestClips.make(store.file("a"), 320, 240, 90, 20)
+        io.github.atiohaidar.rekamcut.media.finishTake(store.file("a"), store.journal("a"))
+        val old = listOf(Segment("a", 0, 20 * SECOND))
+        store.save(Project(listOf(emptyList(), old), mapOf("a" to Clip("a", 0, 20 * SECOND, 0, 20 * SECOND, 1, 1))))
+        val other = File(context.cacheDir, "lain.mp4")
+        TestClips.make(other, 240, 320, 0, 2)
+        io.github.atiohaidar.rekamcut.media.finishTake(other, File(context.cacheDir, "lain.jurnal"))
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.seek(5 * SECOND) }
+        shot("12-jeda-panjang")
+        pass(750)
+        ui.onNodeWithText("Potong").performClick()
+        pass(750)
+        assertEquals(Mark(5 * SECOND, 8 * SECOND), model.mark)
+        // Geser halus menggerakkan batas yang aktif saja.
+        ui.onNodeWithContentDescription("Maju sedikit").performClick()
+        wait("geser") { model.mark == Mark(5_100_000, 8 * SECOND) }
+        shot("13-pilih-bagian")
+        pass(750)
+        ui.onNodeWithText("Ganti").performClick()
+        shot("14-ganti")
+        ui.onNodeWithText("Ambil dari galeri").assertExists()
+        ui.onAllNodesWithText("Batal").onLast().performClick()
+        ui.waitForIdle()
+        main { model.import(android.net.Uri.fromFile(other)) }
+        wait("diganti") { model.segments.size == 3 && !model.busy }
+        assertEquals(Segment("a", 0, 5_100_000), model.segments.first())
+        assertEquals(Segment("a", 8 * SECOND, 20 * SECOND), model.segments.last())
+        assertTrue(model.notice!!.undo)
+        main { model.undo() }
+        wait("kembali") { model.segments == old && !model.busy }
+
+        main { model.seek(5 * SECOND) }
+        pass(750)
+        ui.onNodeWithText("Potong").performClick()
+        pass(750)
+        ui.onNodeWithText("Ganti").performClick()
+        ui.onNodeWithText("Rekam sekarang").performClick()
+        recordFor(1500)
+        assertEquals("Mengganti 00:05–00:08", model.filling)
+        shot("15-mengganti")
+        main { model.pause() }
+        wait("jeda") { model.mode == Mode.Jeda && !model.busy }
+        assertEquals(Segment("a", 0, 5 * SECOND), model.segments.first())
+        assertEquals(Segment("a", 8 * SECOND, 20 * SECOND), model.segments.last())
+        assertTrue(model.head < model.total - 11 * SECOND)
+        shot("16-diganti")
+    }
+
+    @Test fun mikrofonDipilihDanDiperiksa() {
+        launch()
+        wait("kamera") { model.mode == Mode.Siap && model.camera.bound && !model.busy }
+        assertTrue("ada mic", model.mics.list.isNotEmpty())
+        ui.onNodeWithContentDescription("Mikrofon").performClick()
+        val mic = model.mics.list.last()
+        ui.onNodeWithText(mic.name).performClick()
+        assertEquals(mic.id, model.mics.chosen!!.id)
+        pass(500)
+        shot("17-mikrofon")
+        ui.onNodeWithText("Rekam 3 detik").performClick()
+        wait("diputar") { model.mics.trial == io.github.atiohaidar.rekamcut.camera.Trial.Memutar }
+        wait("selesai dicek") { model.mics.trial == null }
+        assertFalse(model.mics.failed)
+        ui.onNodeWithText("Selesai").performClick()
+        ui.waitForIdle()
+
+        // Pilihannya harus sampai ke perekam video, bukan hanya ke lembar ini.
+        main { model.record() }
+        recordFor(2000)
+        assertEquals(mic.device.id, model.camera.hearing!!.preferredDevice!!.id)
+        pause()
+        assertEquals(1, model.segments.size)
+        main { model.mics.choose(null); model.mics.quiet() }
+        assertNull(model.mics.chosen)
     }
 
     @Test fun imporDisisipkan() {

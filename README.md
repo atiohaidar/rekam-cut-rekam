@@ -1,6 +1,6 @@
 # RekamCut
 
-Rekam video, jeda, lalu lanjut dari menit mana pun. Semua berjalan di browser. Rekaman tidak dikirim ke mana-mana.
+Rekam video, jeda, lalu lanjut atau rekam ulang dari menit mana pun. Rekaman baru dan video lain bisa disisipkan di tengah atau mengganti satu bagian. Mikrofonnya bisa dipilih dan dicek dulu. Semua berjalan di browser. Rekaman tidak dikirim ke mana-mana.
 
 ```sh
 npm install
