@@ -45,7 +45,7 @@ private const val FPS = 30
  * Layar hanya mengirim gambar kalau isinya berubah. Slide yang diam akan bolong, jadi gambar
  * terakhir digambar ulang 30 kali per detik lewat OpenGL.
  */
-@SuppressLint("RestrictedApi") // Lihat TakeMuxer.
+@SuppressLint("RestrictedApi", "WrongConstant") // Lihat TakeMuxer. Angkanya sama, tapi lint tidak mengenalinya.
 class ScreenRecorder(
     private val file: File, private val projection: MediaProjection, wide: Boolean, shortSide: Int, private val dpi: Int,
     private val mic: AudioDeviceInfo?, private val onLevel: (Float) -> Unit, private val onFail: (Throwable) -> Unit,
