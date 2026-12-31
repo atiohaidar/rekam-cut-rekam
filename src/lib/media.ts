@@ -1,9 +1,9 @@
-import { AudioBufferSink, BlobSource, CanvasSink, Input, MP4, type InputAudioTrack } from 'mediabunny';
+import { AudioBufferSink, BlobSource, CanvasSink, Input, MATROSKA, MP4, QTFF, WEBM, type InputAudioTrack } from 'mediabunny';
 import type { Clip } from './store.ts';
 
 export const PEAK_RATE = 20;
 
-const open = (blob: Blob) => new Input({ source: new BlobSource(blob), formats: [MP4] });
+const open = (blob: Blob) => new Input({ source: new BlobSource(blob), formats: [MP4, QTFF, WEBM, MATROSKA] });
 
 /** Pembaca klip. Dipakai bersama oleh pemutar dan penyimpan supaya hasilnya sama persis. */
 export async function openClip(blob: Blob, size?: { width: number; height: number }) {
@@ -110,4 +110,23 @@ export async function buildClip(id: string, chunks: Blob[]): Promise<Clip | null
   const bytes = chunks.reduce((n, c) => n + c.size, 0);
   if (error && bytes > 100_000) throw error;
   return null;
+}
+
+/** Membaca video dari luar. null kalau browser ini tidak bisa membukanya. */
+export async function importClip(id: string, file: Blob): Promise<Clip | null> {
+  const input = open(file);
+  try {
+    const [v, a] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
+    if (!v || !(await v.canDecode()) || (a && !(await a.canDecode()))) return null;
+    const start = Math.max(0, await v.getFirstTimestamp());
+    const end = await v.computeDuration();
+    if (end - start < 0.2) return null;
+    // Isinya sengaja tidak dirapikan, karena ujungnya dipilih sendiri oleh pemakai.
+    return { id, blob: file, start, end, voiceStart: start, voiceEnd: end, peaks: new Float32Array(), imported: true };
+  } catch (e) {
+    console.info('Video tidak terbaca:', e);
+    return null;
+  } finally {
+    input.dispose();
+  }
 }

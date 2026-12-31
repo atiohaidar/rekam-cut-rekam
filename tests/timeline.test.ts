@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, keepBefore, locate, remove, total, type Segment } from '../src/lib/timeline.ts';
+import { clock, keepBefore, locate, remove, total, type Segment, replace } from '../src/lib/timeline.ts';
 
 const segs: Segment[] = [
   { clip: 'a', in: 0, out: 10 },
@@ -24,6 +24,14 @@ test('buang bagian tengah, termasuk yang melintasi sambungan', () => {
   assert.deepEqual(cross, [{ clip: 'a', in: 0, out: 8 }, { clip: 'b', in: 4, out: 7 }]);
   assert.equal(total(cross), 11);
   assert.deepEqual(remove(segs, 0, 15), []);
+});
+
+test('sisipkan dan ganti tidak menyentuh bagian lain', () => {
+  const c = { clip: 'c', in: 1, out: 3 };
+  assert.deepEqual(replace(segs, 4, 4, c), [{ clip: 'a', in: 0, out: 4 }, c, { clip: 'a', in: 4, out: 10 }, segs[1]]);
+  assert.deepEqual(replace(segs, 8, 12, c), [{ clip: 'a', in: 0, out: 8 }, c, { clip: 'b', in: 4, out: 7 }]);
+  assert.deepEqual(replace(segs, 0, 0, c), [c, ...segs]);
+  assert.deepEqual(replace(segs, 0, 15, c), [c]);
 });
 
 test('posisi dipetakan ke detik sumber', () => {

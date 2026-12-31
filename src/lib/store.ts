@@ -12,11 +12,13 @@ export type Clip = {
   voiceEnd: number;
   /** Diisi belakangan. Kosong berarti belum dihitung. */
   peaks: Float32Array;
+  /** Video dari luar. Susunannya bisa apa saja, jadi selalu dikodekan ulang saat disimpan. */
+  imported?: boolean;
 };
 export type Project = {
   history: Segment[][];
   /** Rekaman yang sedang berjalan. Dipakai untuk pemulihan kalau halaman mati. */
-  pending: { clip: string; base: Segment[] } | null;
+  pending: { clip: string; base: Segment[]; /** Bagian sesudah rekaman ini. */ rest?: Segment[] } | null;
 };
 
 let opening: Promise<IDBDatabase> | undefined;

@@ -27,16 +27,27 @@ const watch = (p) => {
 const ok = (s) => console.log(`[${browser}] ok  ${s}`);
 let page = await ctx.newPage();
 watch(page);
-const btn = (name) => page.getByRole('button', { name });
+const btn = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const knob = (name = 'Posisi') => page.getByRole('slider', { name });
 const len = async () => +(await knob().getAttribute('aria-valuemax'));
 const now = async () => +(await knob().getAttribute('aria-valuenow'));
 const shot = (n) => page.screenshot({ path: join(out, `${browser}-${n}.png`) });
 const near = (a, b, d, s) => assert.ok(Math.abs(a - b) <= d, `${s}: ${a}, harusnya sekitar ${b}`);
-const recordFor = async (name, ms) => {
+// Ketukan tepat sesudah tombol berganti memang diabaikan, jadi tunggu sebentar seperti orang sungguhan.
+const tap = async (name) => {
+  await page.waitForTimeout(450);
   await btn(name).click();
-  await page.getByText('Merekam').waitFor();
+};
+const recordFor = async (name, ms) => {
+  await tap(name);
+  await page.getByText(/^Merekam \d/).waitFor();
   await page.waitForTimeout(ms);
+};
+
+const undo = async (want) => {
+  await page.waitForTimeout(450);
+  await page.locator('.edit').getByRole('button', { name: 'Urungkan' }).click();
+  await page.waitForFunction((n) => Math.abs(+document.querySelector('[aria-label=Posisi]')?.ariaValueMax - n) < 0.05, want);
 };
 
 try {
@@ -47,20 +58,30 @@ try {
 
   await recordFor('Rekam', 4000);
   await shot('2-merekam');
-  await btn('Jeda').click();
+  await tap('Jeda');
   await knob().waitFor();
   near(await len(), 4, 0.7, 'durasi rekaman pertama');
   near(await now(), await len(), 0.01, 'garis di akhir');
   ok('rekam lalu jeda');
 
+  await tap('Kamera & mic');
+  await page.waitForFunction(() => +document.querySelector('.meter').ariaValueNow > 0.05);
+  await page.getByRole('button', { name: 'Rekam 3 detik' }).click();
+  await page.getByText('Bicara sekarang').waitFor();
+  await page.getByText('Ini suaramu').waitFor();
+  await shot('2b-mic');
+  await page.getByText('Coba bicara').waitFor();
+  await btn('Selesai').click();
+  ok('cek suara mic');
+
   await knob().press('Home');
   await knob().press('Shift+ArrowRight');
   await knob().press('Shift+ArrowRight');
-  await btn('Lanjut dari 00:02').waitFor();
+  await btn('Rekam ulang dari 00:02').waitFor();
   await page.waitForTimeout(300);
   await shot('3-jeda');
-  await recordFor('Lanjut dari 00:02', 3000);
-  await btn('Jeda').click();
+  await recordFor('Rekam ulang dari 00:02', 3000);
+  await tap('Jeda');
   await knob().waitFor();
   const joined = await len();
   near(joined, 4.8, 0.9, 'durasi sesudah lanjut dari 00:02');
@@ -75,19 +96,19 @@ try {
   near(await now(), joined, 0.05, 'putar sampai habis');
   ok('putar melewati sambungan');
 
-  await btn('Tandai').click();
+  await tap('Potong');
   await knob('Akhir bagian').press('ArrowLeft');
   await shot('4-tandai');
-  await page.getByRole('button', { name: /^Buang/ }).click();
+  await tap(/^Buang/);
   await knob().waitFor();
   const cut = await len();
   near(cut, joined - 2.9, 0.05, 'durasi sesudah buang');
-  await btn('Urungkan').click();
-  await page.waitForFunction((n) => +document.querySelector('[aria-label=Posisi]')?.ariaValueMax > n, cut + 1);
+  await page.getByText('Dibuang 2,9 dtk').waitFor();
+  await undo(joined);
   near(await len(), joined, 0.01, 'durasi sesudah urungkan');
   ok('buang dan urungkan');
 
-  await btn('Simpan').click();
+  await tap('Simpan');
   await shot('5-simpan');
   await page.getByLabel('Nama').fill('uji: coba');
   const wait = page.waitForEvent('download');
@@ -97,6 +118,58 @@ try {
   await dl.saveAs(join(out, `${browser}.mp4`));
   console.log(`[${browser}] durasi ${joined}`);
   ok('simpan MP4');
+
+  // Menyisipkan rekaman baru: yang lama tetap utuh, dan garisnya berhenti di ujung sisipan.
+  await knob().press('Home');
+  await knob().press('Shift+ArrowRight');
+  await tap('Sisipkan');
+  await shot('5b-sisipkan');
+  await recordFor('Rekam sekarang', 2000);
+  await page.getByText('bagian lain aman').waitFor();
+  await shot('5c-menyisipkan');
+  await tap('Jeda');
+  await knob().waitFor();
+  const inserted = (await len()) - joined;
+  near(inserted, 2, 0.8, 'panjang sisipan');
+  near(await now(), 1 + inserted, 0.05, 'garis di ujung sisipan');
+  await undo(joined);
+  ok('sisipkan rekaman, lalu urungkan');
+
+  // Mengganti bagian dengan video dari perangkat. Hasil simpan tadi dipakai sebagai videonya.
+  const imported = join(out, `${browser}.mp4`);
+  await knob().press('Home');
+  await knob().press('Shift+ArrowRight');
+  await tap('Potong');
+  await btn('Maju sedikit').click();
+  near(+(await knob('Awal bagian').getAttribute('aria-valuenow')), 1.1, 0.01, 'geser halus');
+  await tap('Ganti');
+  await shot('5d-ganti');
+  const choose = page.waitForEvent('filechooser');
+  await btn('Ambil dari perangkat').click();
+  await (await choose).setFiles(imported);
+  await page.getByText('yang lama diganti').waitFor();
+  near(await len(), joined * 2 - 2.9, 0.1, 'panjang sesudah diganti');
+  await shot('5e-diganti');
+  await tap('Simpan');
+  const mixed = page.waitForEvent('download');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Simpan' }).click();
+  await (await mixed).saveAs(join(out, `${browser}-campur.mp4`));
+  await page.getByText('Tersimpan di unduhan').waitFor();
+  await shot('5f-tersimpan');
+  ok('ganti bagian dengan video lain, lalu simpan');
+  await page.reload();
+  await knob().waitFor();
+  near(await len(), joined * 2 - 2.9, 0.1, 'video dari luar tetap ada sesudah dimuat ulang');
+  await undo(joined);
+
+  // Berkas yang bukan video ditolak tanpa mengubah apa pun.
+  await tap('Sisipkan');
+  const wrong = page.waitForEvent('filechooser');
+  await btn('Ambil dari perangkat').click();
+  await (await wrong).setFiles({ name: 'rusak.mp4', mimeType: 'video/mp4', buffer: Buffer.from('bukan video') });
+  await page.getByText('tidak bisa dibuka di browser ini').waitFor();
+  near(await len(), joined, 0.01, 'durasi sesudah berkas ditolak');
+  ok('video dari luar bertahan, berkas rusak ditolak');
 
   await recordFor('Lanjut', 3500);
   const next = await ctx.newPage();
@@ -114,9 +187,9 @@ try {
   await shot('6-hp-jeda');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(wide <= 390, `melebar di HP: ${wide}`);
-  await recordFor(/^Lanjut/, 800);
+  await recordFor(/^Rekam ulang/, 800);
   await shot('7-hp-merekam');
-  await btn('Jeda').click();
+  await tap('Jeda');
   await knob().waitFor();
   ok('ukuran HP');
 
