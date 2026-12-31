@@ -156,6 +156,16 @@ class ScreenService : Service(), LifecycleOwner {
                 finish("Layar tidak bisa direkam. Coba lagi.")
                 return@launch
             }
+            val since = System.nanoTime()
+            while (rec.elapsed == 0L) {
+                if (System.nanoTime() - since > 10_000_000_000) {
+                    finish("Android tidak mengirim gambar layar. Coba lagi.")
+                    return@launch
+                }
+                overlay?.nudge()
+                delay(200)
+            }
+            Log.i(TAG, "Gambar layar pertama sesudah ${(System.nanoTime() - since) / 1_000_000} ms")
             while (true) {
                 delay(500)
                 ScreenTake.quiet = System.nanoTime() - heard > 4_000_000_000

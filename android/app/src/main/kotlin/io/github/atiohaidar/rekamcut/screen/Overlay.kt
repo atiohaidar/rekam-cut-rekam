@@ -160,6 +160,15 @@ class Overlay(
         }
     }
 
+    /**
+     * Android 14 baru menyalin layar sesudah ada jendela yang berubah. Kalau slide-nya diam, itu tidak pernah terjadi.
+     * Jendela pengatur yang sedang tersembunyi digeser satu piksel, jadi tidak ada yang terlihat bergerak.
+     */
+    fun nudge() {
+        panelAt.y = if (panelAt.y == dp(56)) dp(56) + 1 else dp(56)
+        if (panel.isAttachedToWindow) windows.updateViewLayout(panel, panelAt)
+    }
+
     private fun openCamera() {
         if (preview != null || binding?.isActive == true) return
         binding = scope.launch {
