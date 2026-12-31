@@ -135,9 +135,9 @@ fun MainScreen(
             Footer(m, allowed, onAllow, onImport, sheet) { sheet = Sheet.Mic }
         }
 
-        when (sheet) {
+        when (if (m.saving != null) Sheet.Simpan else sheet) {
             Sheet.Simpan -> SaveSheet(m, name, { name = it }, { onSave(name) }) {
-                m.cancelSave()
+                if (m.saving != null) m.cancelSave()
                 sheet = null
             }
             Sheet.Baru -> Sheet("Mulai video baru?", { sheet = null }) {
@@ -511,6 +511,7 @@ private fun SaveSheet(m: EditorModel, name: String, onName: (String) -> Unit, on
         if (saving != null) {
             Progress(saving, "Menyimpan")
             Label("${(saving * 100).toInt()}%", Type.mono, c.body)
+            Label("Boleh buka aplikasi lain atau matikan layar. Video tetap disimpan.", Type.body, c.body)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Label("Nama (boleh kosong)", Type.label, c.text)

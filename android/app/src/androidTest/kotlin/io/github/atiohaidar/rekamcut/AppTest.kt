@@ -41,6 +41,7 @@ class AppTest {
 
     @After fun tearDown() {
         if (::scenario.isInitialized) scenario.close()
+        inst.runOnMainSync { if (Saving.running) Saving.cancel() }
     }
 
     private fun launch() {
@@ -294,6 +295,86 @@ class AppTest {
         assertEquals(Segment("a", 8 * SECOND, 20 * SECOND), model.segments.last())
         assertTrue(model.head < model.total - 11 * SECOND)
         shot("16-diganti")
+    }
+
+    /** Dua ukuran berbeda, supaya harus dikodekan ulang dan cukup lama untuk ditinggal. */
+    private fun longProject() {
+        val store = ProjectStore(context.filesDir)
+        for ((id, w, h) in listOf(Triple("a", 1280, 720), Triple("b", 640, 480))) {
+            TestClips.make(store.file(id), w, h, 0, 20)
+            io.github.atiohaidar.rekamcut.media.finishTake(store.file(id), store.journal(id))
+        }
+        val segs = listOf("a", "b", "a", "b").map { Segment(it, 0, 20 * SECOND) }
+        store.save(Project(listOf(emptyList(), segs), listOf("a", "b").associateWith { Clip(it, 0, 20 * SECOND, 0, 20 * SECOND, 1, 1) }))
+    }
+
+    private fun shell(command: String) =
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()) }
+
+    @Test fun simpanTetapJalanSaatAplikasiDitutup() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) grant(Manifest.permission.POST_NOTIFICATIONS)
+        longProject()
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.save("Uji latar") }
+        wait("menyimpan") { (Saving.progress ?: 0f) > 0.02f }
+        shot("18-menyimpan")
+
+        // Pindah ke aplikasi lain, lalu layar RekamCut dibuang sama sekali.
+        shell("am start -a android.settings.SETTINGS")
+        scenario.moveToState(Lifecycle.State.CREATED)
+        val at = Saving.progress
+        assertNotNull("masih menyimpan sesudah ditinggal", at)
+        assertTrue("layanan di depan", shell("dumpsys activity services ${context.packageName}").contains("isForeground=true"))
+        scenario.close()
+        Thread.sleep(1500)
+        assertTrue("tetap maju sesudah ditutup", Saving.progress.let { it == null || it > at!! })
+        Log.i("RekamCut", " UJI simpan di latar: $at lalu ${Saving.progress}")
+
+        // Dibuka lagi selagi menyimpan: berkasnya tidak boleh dibersihkan.
+        val still = Saving.running
+        launch()
+        assertTrue("masih menyimpan saat dibuka lagi", still)
+        wait("terbuka lagi") { model.mode == Mode.Jeda }
+        assertNull(model.notice)
+        shot("19-dibuka-lagi")
+        scenario.close()
+        val until = System.currentTimeMillis() + 180_000
+        while (Saving.running && System.currentTimeMillis() < until) Thread.sleep(200)
+        assertFalse("selesai", Saving.running)
+        Thread.sleep(500)
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        assertTrue("pemberitahuan selesai", manager.activeNotifications.any { it.id == SaveService.DONE_ID })
+
+        launch()
+        wait("hasil tampil") { model.notice != null }
+        assertEquals("Tersimpan di galeri.", model.notice!!.text)
+        val uri = model.notice!!.video!!
+        android.media.MediaMetadataRetriever().use26 { r ->
+            r.setDataSource(context, uri)
+            val ms = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+            assertEquals(80_000.0, ms.toDouble(), 300.0)
+        }
+        context.contentResolver.delete(uri, null, null)
+    }
+
+    private fun android.media.MediaMetadataRetriever.use26(work: (android.media.MediaMetadataRetriever) -> Unit) = try {
+        work(this)
+    } finally {
+        release()
+    }
+
+    @Test fun simpanBisaDibatalkan() {
+        longProject()
+        launch()
+        wait("terbuka") { model.mode == Mode.Jeda && !model.busy }
+        main { model.save("Uji batal") }
+        wait("menyimpan") { (Saving.progress ?: 0f) > 0.02f }
+        main { model.cancelSave() }
+        wait("berhenti") { !Saving.running && !model.busy }
+        assertNull(model.notice)
+        assertFalse("tidak ada sisa di galeri", io.github.atiohaidar.rekamcut.media.Gallery.cleanUp(context))
+        assertEquals(4, model.segments.size)
     }
 
     @Test fun mikrofonDipilihDanDiperiksa() {
