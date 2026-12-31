@@ -296,6 +296,33 @@ class AppTest {
         shot("16-diganti")
     }
 
+    @Test fun mikrofonDipilihDanDiperiksa() {
+        launch()
+        wait("kamera") { model.mode == Mode.Siap && model.camera.bound && !model.busy }
+        assertTrue("ada mic", model.mics.list.isNotEmpty())
+        ui.onNodeWithContentDescription("Mikrofon").performClick()
+        val mic = model.mics.list.last()
+        ui.onNodeWithText(mic.name).performClick()
+        assertEquals(mic.id, model.mics.chosen!!.id)
+        pass(500)
+        shot("17-mikrofon")
+        ui.onNodeWithText("Rekam 3 detik").performClick()
+        wait("diputar") { model.mics.trial == io.github.atiohaidar.rekamcut.camera.Trial.Memutar }
+        wait("selesai dicek") { model.mics.trial == null }
+        assertFalse(model.mics.failed)
+        ui.onNodeWithText("Selesai").performClick()
+        ui.waitForIdle()
+
+        // Pilihannya harus sampai ke perekam video, bukan hanya ke lembar ini.
+        main { model.record() }
+        recordFor(2000)
+        assertEquals(mic.device.id, model.camera.hearing!!.preferredDevice!!.id)
+        pause()
+        assertEquals(1, model.segments.size)
+        main { model.mics.choose(null); model.mics.quiet() }
+        assertNull(model.mics.chosen)
+    }
+
     @Test fun imporDisisipkan() {
         val store = ProjectStore(context.filesDir)
         TestClips.make(store.file("a"), 320, 240, 0, 3)

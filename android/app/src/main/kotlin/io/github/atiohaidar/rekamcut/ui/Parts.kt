@@ -70,6 +70,7 @@ object Icons {
     val play = icon("putar", fill = "M8 5L19 12L8 19Z")
     val pause = icon("jeda", fill = "M7 5H10.5V19H7ZM13.5 5H17V19H13.5Z")
     val sun = icon("terang", line = "M12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8M12 3V4.5M12 19.5V21M3 12H4.5M19.5 12H21M5.6 5.6L6.7 6.7M17.3 17.3L18.4 18.4M18.4 5.6L17.3 6.7M6.7 17.3L5.6 18.4")
+    val mic = icon("mikrofon", line = "M12 3.5A2.8 2.8 0 0 0 9.2 6.3V11.2A2.8 2.8 0 0 0 14.8 11.2V6.3A2.8 2.8 0 0 0 12 3.5M6 11A6 6 0 0 0 18 11M12 17V20.5M9 20.5H15")
     val back = icon("mundur", line = "M14.5 6L8.5 12L14.5 18")
     val next = icon("maju", line = "M9.5 6L15.5 12L9.5 18")
     val zoomIn = icon("perbesar", line = "M10.5 4A6.5 6.5 0 1 0 10.5 17A6.5 6.5 0 1 0 10.5 4M15.3 15.3L20 20M10.5 7.5V13.5M7.5 10.5H13.5")

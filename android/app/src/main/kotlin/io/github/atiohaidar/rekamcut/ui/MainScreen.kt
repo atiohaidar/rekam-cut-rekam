@@ -28,10 +28,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,14 +63,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.atiohaidar.rekamcut.EditorModel
 import io.github.atiohaidar.rekamcut.Mode
+import io.github.atiohaidar.rekamcut.camera.Trial
 import io.github.atiohaidar.rekamcut.data.Mark
 import io.github.atiohaidar.rekamcut.data.SECOND
 import io.github.atiohaidar.rekamcut.data.clock
 import io.github.atiohaidar.rekamcut.seconds
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
-private enum class Sheet { Simpan, Baru, Kualitas, Isi }
+private enum class Sheet { Simpan, Baru, Kualitas, Isi, Mic }
 
 /**
  * Menahan ketukan sesaat setelah susunan tombol berganti, supaya ketuk ganda tidak kena tombol
@@ -94,7 +99,7 @@ fun MainScreen(
         Column(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding().padding(horizontal = 16.dp)) {
             if (m.mode != Mode.Merekam) Header(m, allowed) { sheet = it } else Box(Modifier.height(12.dp))
             m.notice?.let { n ->
-                val calm = n.video != null || n.undo
+                val calm = n.video != null || n.undo || n.mic
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(Corner)
                         .background(if (calm) c.surface else c.recBg).border(1.dp, if (calm) c.border else c.recBg, Corner)
@@ -107,6 +112,10 @@ fun MainScreen(
                         TextBtn("Bagikan") { onShare(uri) }
                     }
                     if (n.undo) TextBtn("Urungkan", m::undo)
+                    if (n.mic && allowed) TextBtn("Cek suara") {
+                        m.notice = null
+                        sheet = Sheet.Mic
+                    }
                     Box(
                         Modifier.size(48.dp).clickable(role = Role.Button) { m.notice = null }.semantics { contentDescription = "Tutup pesan" },
                         contentAlignment = Alignment.Center,
@@ -123,7 +132,7 @@ fun MainScreen(
                 }
                 else -> Unit
             }
-            Footer(m, allowed, onAllow, onImport, sheet)
+            Footer(m, allowed, onAllow, onImport, sheet) { sheet = Sheet.Mic }
         }
 
         when (sheet) {
@@ -153,6 +162,7 @@ fun MainScreen(
                 sheet = null
                 onImport()
             }
+            Sheet.Mic -> MicSheet(m) { sheet = null }
             Sheet.Kualitas -> QualitySheet(m) { sheet = null }
             null -> Unit
         }
@@ -189,6 +199,7 @@ private fun Header(m: EditorModel, allowed: Boolean, open: (Sheet) -> Unit) {
                 open(Sheet.Simpan)
             }
         } else if (m.mode == Mode.Siap && allowed && m.camera.bound && m.camera.sizes.isNotEmpty()) {
+            IconBtn(Icons.mic, "Mikrofon") { open(Sheet.Mic) }
             Box(
                 Modifier.height(48.dp).clip(Corner).background(c.surface).border(1.dp, c.border, Corner)
                     .clickable(role = Role.Button) { open(Sheet.Kualitas) }.padding(horizontal = 14.dp)
@@ -432,7 +443,7 @@ private fun FillSheet(m: EditorModel, onClose: () -> Unit, onRecord: () -> Unit,
 }
 
 @Composable
-private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImport: () -> Unit, sheet: Any?) {
+private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImport: () -> Unit, sheet: Any?, onMic: () -> Unit) {
     val c = colors
     val calm = rememberCalm(m.mode, m.mark == null, sheet, m.busy)
     Row(
@@ -454,6 +465,7 @@ private fun Footer(m: EditorModel, allowed: Boolean, onAllow: () -> Unit, onImpo
                     if (m.atEnd) "Lanjut" else "Rekam ulang dari ${clock(m.head)}", Modifier.weight(1f), main = true, enabled = !m.busy,
                     leading = { Dot(c.recDot) }, onClick = calm { if (allowed) m.record() else onAllow() },
                 )
+                if (allowed) IconBtn(Icons.mic, "Mikrofon", enabled = !m.busy, onClick = onMic)
             }
             else -> {
                 Btn("Galeri", enabled = !m.busy, onClick = onImport)
@@ -529,6 +541,50 @@ private fun QualitySheet(m: EditorModel, onClose: () -> Unit) {
         Options(cam.sizes.map { it.label }, cam.sizes.indexOf(cam.size)) { m.quality(cam.sizes[it], cam.fps) }
         if (cam.can60) Options(listOf("30 fps", "60 fps"), if (cam.fps == 60) 1 else 0) { m.quality(cam.size, if (it == 1) 60 else 30) }
         Actions { Btn("Selesai", Modifier.weight(1f), main = true, onClick = onClose) }
+    }
+}
+
+/** Memilih mikrofon sambil melihat dan mendengar suaranya. */
+@Composable
+private fun MicSheet(m: EditorModel, onClose: () -> Unit) {
+    val c = colors
+    val mics = m.mics
+    DisposableEffect(Unit) {
+        m.player.pause()
+        mics.listen()
+        onDispose { mics.quiet() }
+    }
+    Sheet("Mikrofon", onClose) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+            (listOf(null) + mics.list).forEach { mic ->
+                val on = mic?.id == mics.chosen?.id
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(on, role = Role.RadioButton) { if (!on) mics.choose(mic) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(Modifier.size(20.dp).border(2.dp, if (on) c.text else c.muted, CircleShape), contentAlignment = Alignment.Center) {
+                        if (on) Dot(c.text, 10)
+                    }
+                    Label(mic?.name ?: "Otomatis", Type.button, c.text, Modifier.weight(1f))
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(c.bg2)) {
+            Box(Modifier.fillMaxWidth(sqrt(mics.level).coerceIn(0f, 1f)).height(12.dp).clip(CircleShape).background(c.text))
+        }
+        Label(
+            when {
+                mics.failed -> "Mic ini tidak bisa dipakai. Pilih yang lain."
+                mics.trial == Trial.Merekam -> "Bicara sekarang…"
+                mics.trial == Trial.Memutar -> "Ini suaramu."
+                else -> "Coba bicara. Garisnya harus bergerak."
+            },
+            Type.body, if (mics.failed) c.danger else c.body, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Actions {
+            Btn("Rekam 3 detik", Modifier.weight(1f), enabled = mics.trial == null, tight = true, onClick = mics::tryOut)
+            Btn("Selesai", Modifier.weight(1f), main = true, onClick = onClose)
+        }
     }
 }
 

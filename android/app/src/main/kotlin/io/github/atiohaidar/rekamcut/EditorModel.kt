@@ -20,6 +20,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.atiohaidar.rekamcut.camera.CameraController
 import io.github.atiohaidar.rekamcut.camera.Lens
+import io.github.atiohaidar.rekamcut.camera.Mics
 import io.github.atiohaidar.rekamcut.camera.NoCamera
 import io.github.atiohaidar.rekamcut.camera.Size
 import io.github.atiohaidar.rekamcut.data.clock
@@ -49,7 +50,7 @@ import kotlin.math.abs
 enum class Mode { Memuat, Siap, Merekam, Jeda }
 
 /** Pesan di atas layar. `video` diisi kalau ada hasil simpan, `undo` kalau yang baru terjadi bisa diurungkan. */
-class Notice(val text: String, val video: Uri? = null, val undo: Boolean = false)
+class Notice(val text: String, val video: Uri? = null, val undo: Boolean = false, val mic: Boolean = false)
 
 /** Panjang rentang, misalnya "1,5 dtk". */
 fun seconds(t: Long) = "${t / 1_000_000},${t / 100_000 % 10} dtk"
@@ -57,7 +58,8 @@ fun seconds(t: Long) = "${t / 1_000_000},${t / 100_000 % 10} dtk"
 class EditorModel(private val app: Application) : AndroidViewModel(app) {
     private val store = ProjectStore(app.filesDir)
     private val uriOf = { id: String -> Uri.fromFile(store.file(id)) }
-    val camera = CameraController(app)
+    val mics = Mics(app, viewModelScope)
+    val camera = CameraController(app) { mics.chosen?.device }
     val player = TimelinePlayer(app, uriOf)
 
     var mode by mutableStateOf(Mode.Memuat); private set
@@ -98,6 +100,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         player.onEnd = { head = total }
+        mics.onPlugged = { if (mode == Mode.Siap || mode == Mode.Jeda) notice = Notice("${it.name} terpasang.", mic = true) }
+        mics.onUnplugged = { if (mode == Mode.Merekam) notice = Notice("${it.name} terlepas. Rekaman lanjut dengan mic lain.") }
         player.onError = {
             Log.e(TAG, "Pemutar", it)
             notice = Notice("Video ini tidak bisa diputar di ponsel ini. Filenya tetap aman.")
@@ -353,6 +357,8 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
         notice = null
         restJob?.cancel()
         player.rest()
+        mics.quiet()
+        val heard = mics.open()
         waking?.join()
         if (!camera.bound) camera.bind()
         val kept = segments.keepBefore(into.a)
@@ -379,6 +385,13 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             throw e
         }
         mode = Mode.Merekam
+        val mic = mics.chosen
+        if (!heard && mic != null) notice = Notice("${mic.name} tidak tersambung. Merekam dengan mic lain.")
+        else if (mic != null) viewModelScope.launch {
+            delay(1_500)
+            val used = if (finished === done && !stopping) runCatching { camera.hearing?.routedDevice }.getOrNull() else null
+            if (used != null && used.type != mic.device.type) notice = Notice("Ponsel tidak memakai ${mic.name}. Suaranya dari mic lain.")
+        }
         viewModelScope.launch {
             delay(NO_IMAGE_MS)
             if (finished === done && !stopping && elapsed == 0L) halt("Kamera tidak mengirim gambar. Coba lagi.")
@@ -431,6 +444,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
             } finally {
                 recording = null
                 finished = null
+                mics.rest()
             }
             finishPending()
         }?.join()
@@ -442,6 +456,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     /** Aplikasi ditinggal: telepon masuk, tombol beranda, layar mati. */
     fun left() {
         player.pause()
+        mics.quiet()
         if (mode == Mode.Merekam) viewModelScope.launch { halt("Rekaman dijeda karena aplikasi ditinggal.") }
     }
 
@@ -637,6 +652,7 @@ class EditorModel(private val app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         recording?.stop()
         camera.unbind()
+        mics.close()
         player.release()
     }
 
